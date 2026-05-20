@@ -3,7 +3,7 @@
 import grpc
 import warnings
 
-from . import agent_pb2 as v1_dot_agent__pb2
+from v1 import agent_pb2 as v1_dot_agent__pb2
 
 GRPC_GENERATED_VERSION = '1.80.0'
 GRPC_VERSION = grpc.__version__

@@ -464,108 +464,124 @@ func (p *startupWorkflowProviderProxy) SignalOrStartRun(ctx context.Context, req
 	return provider.SignalOrStartRun(ctx, req)
 }
 
-func (p *startupWorkflowProviderProxy) UpsertSchedule(ctx context.Context, req coreworkflow.UpsertScheduleRequest) (*coreworkflow.Schedule, error) {
-	provider, err := p.awaitForPlugin(ctx, startupWorkflowTargetPluginName(req.Target))
+func (p *startupWorkflowProviderProxy) PlanWorkflow(ctx context.Context, req coreworkflow.PlanWorkflowRequest) (*coreworkflow.CompileTargetResponse, error) {
+	provider, err := p.awaitForPlugin(ctx, startupWorkflowTargetPluginName(req.Spec.Target))
 	if err != nil {
 		return nil, err
 	}
-	return provider.UpsertSchedule(ctx, req)
+	deployments, ok := provider.(coreworkflow.DeploymentProvider)
+	if !ok {
+		return nil, fmt.Errorf("workflow provider %q does not support deployments", p.providerName)
+	}
+	return deployments.PlanWorkflow(ctx, req)
 }
 
-func (p *startupWorkflowProviderProxy) GetSchedule(ctx context.Context, req coreworkflow.GetScheduleRequest) (*coreworkflow.Schedule, error) {
+func (p *startupWorkflowProviderProxy) ApplyWorkflowDeployment(ctx context.Context, req coreworkflow.ApplyDeploymentRequest) (*coreworkflow.Deployment, error) {
+	provider, err := p.awaitForPlugin(ctx, startupWorkflowTargetPluginName(req.Spec.Target))
+	if err != nil {
+		return nil, err
+	}
+	deployments, ok := provider.(coreworkflow.DeploymentProvider)
+	if !ok {
+		return nil, fmt.Errorf("workflow provider %q does not support deployments", p.providerName)
+	}
+	return deployments.ApplyWorkflowDeployment(ctx, req)
+}
+
+func (p *startupWorkflowProviderProxy) GetWorkflowDeployment(ctx context.Context, req coreworkflow.GetDeploymentRequest) (*coreworkflow.Deployment, error) {
 	provider, err := p.awaitForContextPlugin(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return provider.GetSchedule(ctx, req)
+	deployments, ok := provider.(coreworkflow.DeploymentProvider)
+	if !ok {
+		return nil, fmt.Errorf("workflow provider %q does not support deployments", p.providerName)
+	}
+	return deployments.GetWorkflowDeployment(ctx, req)
 }
 
-func (p *startupWorkflowProviderProxy) ListSchedules(ctx context.Context, req coreworkflow.ListSchedulesRequest) ([]*coreworkflow.Schedule, error) {
+func (p *startupWorkflowProviderProxy) ListWorkflowDeployments(ctx context.Context, req coreworkflow.ListDeploymentsRequest) (*coreworkflow.ListDeploymentsResponse, error) {
 	provider, err := p.awaitForContextPlugin(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return provider.ListSchedules(ctx, req)
-}
-
-func (p *startupWorkflowProviderProxy) DeleteSchedule(ctx context.Context, req coreworkflow.DeleteScheduleRequest) error {
-	provider, err := p.awaitForContextPlugin(ctx)
-	if err != nil {
-		return err
+	deployments, ok := provider.(coreworkflow.DeploymentProvider)
+	if !ok {
+		return nil, fmt.Errorf("workflow provider %q does not support deployments", p.providerName)
 	}
-	return provider.DeleteSchedule(ctx, req)
+	return deployments.ListWorkflowDeployments(ctx, req)
 }
 
-func (p *startupWorkflowProviderProxy) PauseSchedule(ctx context.Context, req coreworkflow.PauseScheduleRequest) (*coreworkflow.Schedule, error) {
-	provider, err := p.awaitForContextPlugin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return provider.PauseSchedule(ctx, req)
-}
-
-func (p *startupWorkflowProviderProxy) ResumeSchedule(ctx context.Context, req coreworkflow.ResumeScheduleRequest) (*coreworkflow.Schedule, error) {
-	provider, err := p.awaitForContextPlugin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return provider.ResumeSchedule(ctx, req)
-}
-
-func (p *startupWorkflowProviderProxy) UpsertEventTrigger(ctx context.Context, req coreworkflow.UpsertEventTriggerRequest) (*coreworkflow.EventTrigger, error) {
-	provider, err := p.awaitForPlugin(ctx, startupWorkflowTargetPluginName(req.Target))
-	if err != nil {
-		return nil, err
-	}
-	return provider.UpsertEventTrigger(ctx, req)
-}
-
-func (p *startupWorkflowProviderProxy) GetEventTrigger(ctx context.Context, req coreworkflow.GetEventTriggerRequest) (*coreworkflow.EventTrigger, error) {
-	provider, err := p.awaitForContextPlugin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return provider.GetEventTrigger(ctx, req)
-}
-
-func (p *startupWorkflowProviderProxy) ListEventTriggers(ctx context.Context, req coreworkflow.ListEventTriggersRequest) ([]*coreworkflow.EventTrigger, error) {
-	provider, err := p.awaitForContextPlugin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return provider.ListEventTriggers(ctx, req)
-}
-
-func (p *startupWorkflowProviderProxy) DeleteEventTrigger(ctx context.Context, req coreworkflow.DeleteEventTriggerRequest) error {
+func (p *startupWorkflowProviderProxy) DeleteWorkflowDeployment(ctx context.Context, req coreworkflow.DeleteDeploymentRequest) error {
 	provider, err := p.awaitForContextPlugin(ctx)
 	if err != nil {
 		return err
 	}
-	return provider.DeleteEventTrigger(ctx, req)
+	deployments, ok := provider.(coreworkflow.DeploymentProvider)
+	if !ok {
+		return fmt.Errorf("workflow provider %q does not support deployments", p.providerName)
+	}
+	return deployments.DeleteWorkflowDeployment(ctx, req)
 }
 
-func (p *startupWorkflowProviderProxy) PauseEventTrigger(ctx context.Context, req coreworkflow.PauseEventTriggerRequest) (*coreworkflow.EventTrigger, error) {
+func (p *startupWorkflowProviderProxy) SetWorkflowDeploymentPaused(ctx context.Context, req coreworkflow.SetDeploymentPausedRequest) (*coreworkflow.Deployment, error) {
 	provider, err := p.awaitForContextPlugin(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return provider.PauseEventTrigger(ctx, req)
+	deployments, ok := provider.(coreworkflow.DeploymentProvider)
+	if !ok {
+		return nil, fmt.Errorf("workflow provider %q does not support deployments", p.providerName)
+	}
+	return deployments.SetWorkflowDeploymentPaused(ctx, req)
 }
 
-func (p *startupWorkflowProviderProxy) ResumeEventTrigger(ctx context.Context, req coreworkflow.ResumeEventTriggerRequest) (*coreworkflow.EventTrigger, error) {
+func (p *startupWorkflowProviderProxy) SetWorkflowActivationPaused(ctx context.Context, req coreworkflow.SetActivationPausedRequest) (*coreworkflow.Deployment, error) {
 	provider, err := p.awaitForContextPlugin(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return provider.ResumeEventTrigger(ctx, req)
+	deployments, ok := provider.(coreworkflow.DeploymentProvider)
+	if !ok {
+		return nil, fmt.Errorf("workflow provider %q does not support deployments", p.providerName)
+	}
+	return deployments.SetWorkflowActivationPaused(ctx, req)
 }
 
-func (p *startupWorkflowProviderProxy) PublishEvent(ctx context.Context, req coreworkflow.PublishEventRequest) error {
+func (p *startupWorkflowProviderProxy) DeliverWorkflowEvent(ctx context.Context, req coreworkflow.PublishEventRequest) (*coreworkflow.DeliverEventResponse, error) {
 	provider, err := p.awaitForPlugin(ctx, req.PluginName)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return provider.PublishEvent(ctx, req)
+	deployments, ok := provider.(coreworkflow.DeploymentProvider)
+	if !ok {
+		return nil, fmt.Errorf("workflow provider %q does not support deployments", p.providerName)
+	}
+	return deployments.DeliverWorkflowEvent(ctx, req)
+}
+
+func (p *startupWorkflowProviderProxy) GetWorkflowRunEvents(ctx context.Context, req coreworkflow.GetRunEventsRequest) (*coreworkflow.ListRunEventsResponse, error) {
+	provider, err := p.awaitForContextPlugin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	deployments, ok := provider.(coreworkflow.DeploymentProvider)
+	if !ok {
+		return nil, fmt.Errorf("workflow provider %q does not support deployments", p.providerName)
+	}
+	return deployments.GetWorkflowRunEvents(ctx, req)
+}
+
+func (p *startupWorkflowProviderProxy) GetWorkflowRunOutput(ctx context.Context, req coreworkflow.GetRunOutputRequest) (*coreworkflow.RunOutput, error) {
+	provider, err := p.awaitForContextPlugin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	deployments, ok := provider.(coreworkflow.DeploymentProvider)
+	if !ok {
+		return nil, fmt.Errorf("workflow provider %q does not support deployments", p.providerName)
+	}
+	return deployments.GetWorkflowRunOutput(ctx, req)
 }
 
 func (p *startupWorkflowProviderProxy) PutExecutionReference(ctx context.Context, ref *coreworkflow.ExecutionReference) (*coreworkflow.ExecutionReference, error) {
@@ -700,9 +716,15 @@ func (p *startupWorkflowProviderProxy) awaitForContextPlugin(ctx context.Context
 }
 
 func startupWorkflowTargetPluginName(target coreworkflow.Target) string {
+	if target.Plugin != nil {
+		return strings.TrimSpace(target.Plugin.PluginName)
+	}
 	for i := range target.Steps {
 		if target.Steps[i].Plugin != nil {
 			return strings.TrimSpace(target.Steps[i].Plugin.Name)
+		}
+		if target.Steps[i].OutputDelivery != nil && target.Steps[i].OutputDelivery.Plugin != nil {
+			return strings.TrimSpace(target.Steps[i].OutputDelivery.Plugin.Name)
 		}
 	}
 	return ""
@@ -791,6 +813,37 @@ func cloneStartupWorkflowTarget(target coreworkflow.Target) coreworkflow.Target 
 			step.OutputDelivery = &delivery
 		}
 		step.Metadata = maps.Clone(step.Metadata)
+	}
+	if len(target.Steps) > 0 {
+		clone.Steps = make([]coreworkflow.Step, len(target.Steps))
+		for i := range target.Steps {
+			step := target.Steps[i]
+			step.Inputs = maps.Clone(step.Inputs)
+			for key := range step.Inputs {
+				step.Inputs[key] = coreworkflow.CloneValue(step.Inputs[key])
+			}
+			if step.Plugin != nil {
+				plugin := *step.Plugin
+				plugin.Input = coreworkflow.CloneValue(plugin.Input)
+				step.Plugin = &plugin
+			}
+			if step.Agent != nil {
+				agent := *step.Agent
+				agent.Messages = slices.Clone(agent.Messages)
+				agent.ToolRefs = slices.Clone(agent.ToolRefs)
+				agent.ResponseSchema = maps.Clone(agent.ResponseSchema)
+				agent.ModelOptions = maps.Clone(agent.ModelOptions)
+				step.Agent = &agent
+			}
+			step.OutputDelivery = coreworkflow.CloneStepDelivery(step.OutputDelivery)
+			if step.When != nil {
+				when := *step.When
+				when.Value = coreworkflow.CloneValue(when.Value)
+				step.When = &when
+			}
+			step.Metadata = maps.Clone(step.Metadata)
+			clone.Steps[i] = step
+		}
 	}
 	return clone
 }
