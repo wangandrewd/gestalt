@@ -1636,9 +1636,9 @@ func validateAuthorizationModelConfig(cfg *Config) error {
 			return fmt.Errorf("config validation: authorization.resourceTypes.%s.dynamic.allowStaticRelationshipOverrides is not supported", resourceTypeName)
 		}
 	}
-	for i, relationship := range cfg.Authorization.Relationships {
+	for i := range cfg.Authorization.Relationships {
 		path := fmt.Sprintf("authorization.relationships[%d]", i)
-		if err := validateAuthorizationRelationshipDef(path, relationship, resourceTypeRelations); err != nil {
+		if err := validateAuthorizationRelationshipDef(path, cfg.Authorization.Relationships[i], resourceTypeRelations); err != nil {
 			return err
 		}
 	}

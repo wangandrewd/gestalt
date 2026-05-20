@@ -1041,7 +1041,7 @@ func TestValidateAuthorizationModelFragments(t *testing.T) {
 				"default": model(map[string]AuthorizationResourceTypeDef{
 					"team": resourceType(
 						map[string]AuthorizationRelationDef{"member": subjectRelation("subject")},
-						map[string]AuthorizationActionDef{"manage": AuthorizationActionDef{Relations: []string{"admin"}}},
+						map[string]AuthorizationActionDef{"manage": {Relations: []string{"admin"}}},
 					),
 				}),
 			}},
