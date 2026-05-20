@@ -818,8 +818,8 @@ func (p *notifyingRuntimeWorkflowControlProvider) UpsertSchedule(ctx context.Con
 	return schedule, err
 }
 
-func (p *notifyingRuntimeWorkflowControlProvider) ApplyWorkflowDeployment(ctx context.Context, req workflow.ApplyDeploymentRequest) (*workflow.Deployment, error) {
-	deployment, err := p.recordingWorkflowControlProvider.ApplyWorkflowDeployment(ctx, req)
+func (p *notifyingRuntimeWorkflowControlProvider) ApplyWorkflowDefinition(ctx context.Context, req workflow.ApplyDeploymentRequest) (*workflow.Deployment, error) {
+	deployment, err := p.recordingWorkflowControlProvider.ApplyWorkflowDefinition(ctx, req)
 	if err == nil {
 		p.once.Do(func() {
 			close(p.upsertedSchedule)
@@ -947,13 +947,7 @@ func (p *recordingWorkflowControlProvider) ListEventTriggers(context.Context, wo
 	return out, nil
 }
 
-func (p *recordingWorkflowControlProvider) PlanWorkflow(_ context.Context, req workflow.PlanWorkflowRequest) (*workflow.CompileTargetResponse, error) {
-	return &workflow.CompileTargetResponse{
-		ProviderPlanDigest: "hosted-plan-" + req.TargetDigest,
-	}, nil
-}
-
-func (p *recordingWorkflowControlProvider) ApplyWorkflowDeployment(ctx context.Context, req workflow.ApplyDeploymentRequest) (*workflow.Deployment, error) {
+func (p *recordingWorkflowControlProvider) ApplyWorkflowDefinition(ctx context.Context, req workflow.ApplyDeploymentRequest) (*workflow.Deployment, error) {
 	if len(req.Spec.Activations) == 1 && req.Spec.Activations[0].Schedule != nil {
 		activation := req.Spec.Activations[0]
 		executionRef := ""
@@ -990,17 +984,17 @@ func (p *recordingWorkflowControlProvider) ApplyWorkflowDeployment(ctx context.C
 	return workflowDeploymentFromSpec(req.Spec, req.Binding), nil
 }
 
-func (p *recordingWorkflowControlProvider) GetWorkflowDeployment(_ context.Context, req workflow.GetDeploymentRequest) (*workflow.Deployment, error) {
-	if schedule := p.schedules[req.DeploymentID]; schedule != nil {
+func (p *recordingWorkflowControlProvider) GetWorkflowDefinition(_ context.Context, req workflow.GetDeploymentRequest) (*workflow.Deployment, error) {
+	if schedule := p.schedules[req.DefinitionID]; schedule != nil {
 		return workflowDeploymentFromSchedule(schedule), nil
 	}
-	if trigger := p.eventTriggers[req.DeploymentID]; trigger != nil {
+	if trigger := p.eventTriggers[req.DefinitionID]; trigger != nil {
 		return workflowDeploymentFromEventTrigger(trigger), nil
 	}
 	return nil, core.ErrNotFound
 }
 
-func (p *recordingWorkflowControlProvider) ListWorkflowDeployments(context.Context, workflow.ListDeploymentsRequest) (*workflow.ListDeploymentsResponse, error) {
+func (p *recordingWorkflowControlProvider) ListWorkflowDefinitions(context.Context, workflow.ListDeploymentsRequest) (*workflow.ListDeploymentsResponse, error) {
 	out := &workflow.ListDeploymentsResponse{Deployments: make([]*workflow.Deployment, 0, len(p.schedules)+len(p.eventTriggers))}
 	for _, schedule := range p.schedules {
 		out.Deployments = append(out.Deployments, workflowDeploymentFromSchedule(schedule))
@@ -1011,12 +1005,12 @@ func (p *recordingWorkflowControlProvider) ListWorkflowDeployments(context.Conte
 	return out, nil
 }
 
-func (p *recordingWorkflowControlProvider) DeleteWorkflowDeployment(ctx context.Context, req workflow.DeleteDeploymentRequest) error {
+func (p *recordingWorkflowControlProvider) DeleteWorkflowDefinition(ctx context.Context, req workflow.DeleteDeploymentRequest) error {
 	if p.schedules != nil {
-		delete(p.schedules, req.DeploymentID)
+		delete(p.schedules, req.DefinitionID)
 	}
 	if p.eventTriggers != nil {
-		delete(p.eventTriggers, req.DeploymentID)
+		delete(p.eventTriggers, req.DefinitionID)
 	}
 	return nil
 }

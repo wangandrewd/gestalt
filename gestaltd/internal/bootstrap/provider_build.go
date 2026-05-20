@@ -2429,10 +2429,6 @@ func (unavailableWorkflowManager) DeleteDefinition(context.Context, *principal.P
 	return fmt.Errorf("workflow manager is not available")
 }
 
-func (unavailableWorkflowManager) PlanDeployment(context.Context, *principal.Principal, workflowmanager.DeploymentPlan) (*coreworkflow.CompileTargetResponse, error) {
-	return nil, fmt.Errorf("workflow manager is not available")
-}
-
 func (unavailableWorkflowManager) ApplyDeployment(context.Context, *principal.Principal, workflowmanager.DeploymentApply) (*workflowmanager.ManagedDeployment, error) {
 	return nil, fmt.Errorf("workflow manager is not available")
 }

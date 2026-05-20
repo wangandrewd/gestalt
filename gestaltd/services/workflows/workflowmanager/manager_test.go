@@ -42,6 +42,17 @@ func (i *recordingWorkflowManagerInvoker) ResolveToken(ctx context.Context, _ *p
 	return ctx, "token", nil
 }
 
+func workflowManagerStepsPluginTarget() coreworkflow.Target {
+	return coreworkflow.Target{Steps: []coreworkflow.Step{{
+		ID: "diagnose",
+		Plugin: &coreworkflow.PluginCall{
+			Name:      "github",
+			Operation: "issues.triage",
+			Input:     coreworkflow.Value{Object: map[string]coreworkflow.Value{}},
+		},
+	}}}
+}
+
 func testWorkflowPluginTarget(pluginName, operation string, input map[string]any, credentialMode ...core.ConnectionMode) coreworkflow.Target {
 	return coreworkflow.Target{Steps: []coreworkflow.Step{{
 		ID:     "run",
@@ -702,6 +713,10 @@ func TestListRunsOrdersCandidatesAcrossProvidersNewestFirst(t *testing.T) {
 			SubjectID:    principal.UserSubjectID("ada"),
 			SubjectKind:  string(principal.KindUser),
 		}
+		if provider != localProvider {
+			copied := *provider.refs[refID]
+			localProvider.refs[refID] = &copied
+		}
 		provider.runs[runID] = &coreworkflow.Run{
 			ID:           runID,
 			Status:       coreworkflow.RunStatusRunning,
@@ -1029,7 +1044,7 @@ func TestUpdateDefinitionProviderChangeDoesNotExposeDuplicateActiveRefs(t *testi
 
 	var hookErr error
 	remoteProvider.putExecutionReferenceHook = func(ref *coreworkflow.ExecutionReference) {
-		if strings.TrimSpace(ref.ID) != definition.Definition.ID || ref.RevokedAt != nil {
+		if strings.TrimSpace(ref.ID) != definition.Definition.ID || ref.RevokedAt != nil || strings.TrimSpace(ref.ProviderName) != "remote" {
 			return
 		}
 		managed, err := manager.GetDefinition(context.Background(), caller, definition.Definition.ID)
@@ -1056,13 +1071,9 @@ func TestUpdateDefinitionProviderChangeDoesNotExposeDuplicateActiveRefs(t *testi
 	if updated.ProviderName != "remote" {
 		t.Fatalf("updated provider = %q, want remote", updated.ProviderName)
 	}
-	localRef := localProvider.refs[definition.Definition.ID]
-	if localRef == nil || localRef.RevokedAt == nil {
-		t.Fatalf("local definition ref = %#v, want revoked", localRef)
-	}
-	remoteRef := remoteProvider.refs[definition.Definition.ID]
-	if remoteRef == nil || remoteRef.RevokedAt != nil {
-		t.Fatalf("remote definition ref = %#v, want active", remoteRef)
+	ref := remoteProvider.refs[definition.Definition.ID]
+	if ref == nil || ref.RevokedAt != nil || ref.ProviderName != "remote" {
+		t.Fatalf("remote definition ref = %#v, want active remote ref", ref)
 	}
 }
 
@@ -1077,8 +1088,11 @@ func TestSignalOrStartRunExecutionRefInheritsDeclaredAgentToolInvokes(t *testing
 			CatalogVal: &catalog.Catalog{
 				Name: "github",
 				Operations: []catalog.CatalogOperation{
+					{ID: "bot.commitFiles", Method: "POST"},
 					{ID: "bot.commentFinal", Method: "POST"},
 					{ID: "bot.commentStarted", Method: "POST"},
+					{ID: "bot.openPullRequest", Method: "POST"},
+					{ID: "events.handle", Method: "POST"},
 				},
 			},
 		}),
@@ -1717,27 +1731,438 @@ func TestSignalOrStartRunStepsTargetCompilesAndBindsProviderPlan(t *testing.T) {
 	if managed == nil || managed.ExecutionRef == nil {
 		t.Fatalf("managed = %#v, want execution ref", managed)
 	}
-	if len(provider.compileRequests) != 1 {
-		t.Fatalf("compile requests = %d, want 1", len(provider.compileRequests))
+	if managed.ExecutionRef.TargetDigest == "" || managed.ExecutionRef.ActionTableDigest == "" || managed.ExecutionRef.Generation == 0 {
+		t.Fatalf("execution ref digests = %#v", managed.ExecutionRef)
 	}
-	if got := provider.compileRequests[0].WorkflowSemanticsVersion; got != workflowStepsSemanticsVersion {
-		t.Fatalf("compile semantics = %q, want %q", got, workflowStepsSemanticsVersion)
-	}
-	if managed.ExecutionRef.TargetDigest == "" || managed.ExecutionRef.ProviderPlanDigest == "" || managed.ExecutionRef.Seal == "" || managed.ExecutionRef.Generation == 0 {
-		t.Fatalf("execution ref digests/seal = %#v", managed.ExecutionRef)
-	}
-	if len(provider.signalOrStartRequests) != 1 || provider.signalOrStartRequests[0].PlanBinding == nil {
+	if len(provider.signalOrStartRequests) != 1 || provider.signalOrStartRequests[0].DefinitionBinding == nil {
 		t.Fatalf("signal-or-start request binding = %#v", provider.signalOrStartRequests)
 	}
-	binding := provider.signalOrStartRequests[0].PlanBinding
-	if binding.ExecutionRef != managed.ExecutionRef.ID || binding.TargetDigest != managed.ExecutionRef.TargetDigest || binding.ProviderPlanDigest != managed.ExecutionRef.ProviderPlanDigest {
-		t.Fatalf("plan binding = %#v, ref = %#v", binding, managed.ExecutionRef)
+	binding := provider.signalOrStartRequests[0].DefinitionBinding
+	if binding.ExecutionRef != managed.ExecutionRef.ID || binding.TargetDigest != managed.ExecutionRef.TargetDigest || binding.ActionTableDigest != managed.ExecutionRef.ActionTableDigest {
+		t.Fatalf("definition binding = %#v, ref = %#v", binding, managed.ExecutionRef)
 	}
 	if !workflowTestAccessPermissionHasAction(managed.ExecutionRef.Permissions, coreworkflow.StepActionPermissionPlugin, "step/diagnose/plugin") {
 		t.Fatalf("execution ref permissions missing plugin action: %#v", managed.ExecutionRef.Permissions)
 	}
 	if !workflowTestAccessPermissionHasAction(managed.ExecutionRef.Permissions, coreworkflow.StepActionPermissionPlugin, "step/diagnose/delivery") {
 		t.Fatalf("execution ref permissions missing delivery action: %#v", managed.ExecutionRef.Permissions)
+	}
+}
+
+func TestApplyDeploymentUsesGenerationExecutionRefAndRevokesOldGeneration(t *testing.T) {
+	t.Parallel()
+
+	provider := newTestWorkflowProvider()
+	manager := New(Config{
+		Providers: testutil.NewProviderRegistry(t, &coretesting.StubIntegration{
+			N:        "github",
+			ConnMode: core.ConnectionModeNone,
+			CatalogVal: &catalog.Catalog{
+				Name:       "github",
+				Operations: []catalog.CatalogOperation{{ID: "issues.triage", Method: "POST"}},
+			},
+		}),
+		Workflow: testWorkflowControl{provider: provider},
+	})
+	permissions := principal.CompilePermissions([]core.AccessPermission{{
+		Plugin:     "github",
+		Operations: []string{"issues.triage"},
+	}})
+	caller := principal.Canonicalize(&principal.Principal{
+		SubjectID:        principal.UserSubjectID("ada"),
+		UserID:           "ada",
+		Kind:             principal.KindUser,
+		TokenPermissions: permissions,
+		Scopes:           principal.PermissionPlugins(permissions),
+	})
+
+	first, err := manager.ApplyDeployment(context.Background(), caller, DeploymentApply{
+		ProviderName:     "local",
+		CallerPluginName: "github",
+		Spec: coreworkflow.DeploymentSpec{
+			ID:         "triage",
+			Generation: 1,
+			Target:     workflowManagerStepsPluginTarget(),
+		},
+	})
+	if err != nil {
+		t.Fatalf("ApplyDeployment(first): %v", err)
+	}
+	second, err := manager.ApplyDeployment(context.Background(), caller, DeploymentApply{
+		ProviderName:     "local",
+		CallerPluginName: "github",
+		Spec: coreworkflow.DeploymentSpec{
+			ID:         "triage",
+			Generation: 2,
+			Target:     workflowManagerStepsPluginTarget(),
+		},
+	})
+	if err != nil {
+		t.Fatalf("ApplyDeployment(second): %v", err)
+	}
+	if !strings.HasSuffix(first.ExecutionRef.ID, ":1") {
+		t.Fatalf("first execution ref ID = %q, want generation suffix :1", first.ExecutionRef.ID)
+	}
+	if !strings.HasSuffix(second.ExecutionRef.ID, ":2") {
+		t.Fatalf("second execution ref ID = %q, want generation suffix :2", second.ExecutionRef.ID)
+	}
+	storedFirst := provider.refs[first.ExecutionRef.ID]
+	if storedFirst == nil || storedFirst.RevokedAt == nil {
+		t.Fatalf("first execution ref after generation update = %#v, want revoked", storedFirst)
+	}
+	storedSecond := provider.refs[second.ExecutionRef.ID]
+	if storedSecond == nil || storedSecond.RevokedAt != nil {
+		t.Fatalf("second execution ref after generation update = %#v, want active", storedSecond)
+	}
+	managed, err := manager.GetDeployment(context.Background(), caller, "triage")
+	if err != nil {
+		t.Fatalf("GetDeployment: %v", err)
+	}
+	if managed.ExecutionRef.ID != second.ExecutionRef.ID {
+		t.Fatalf("GetDeployment execution ref = %q, want %q", managed.ExecutionRef.ID, second.ExecutionRef.ID)
+	}
+}
+
+func TestApplyDeploymentValidationFailureDoesNotCreateExecutionRef(t *testing.T) {
+	t.Parallel()
+
+	provider := newTestWorkflowProvider()
+	manager := New(Config{
+		Providers: testutil.NewProviderRegistry(t, &coretesting.StubIntegration{
+			N:        "github",
+			ConnMode: core.ConnectionModeNone,
+			CatalogVal: &catalog.Catalog{
+				Name:       "github",
+				Operations: []catalog.CatalogOperation{{ID: "issues.triage", Method: "POST"}},
+			},
+		}),
+		Workflow: testWorkflowControl{provider: provider},
+	})
+	permissions := principal.CompilePermissions([]core.AccessPermission{{
+		Plugin:     "github",
+		Operations: []string{"issues.triage"},
+	}})
+	caller := principal.Canonicalize(&principal.Principal{
+		SubjectID:        principal.UserSubjectID("ada"),
+		UserID:           "ada",
+		Kind:             principal.KindUser,
+		TokenPermissions: permissions,
+		Scopes:           principal.PermissionPlugins(permissions),
+	})
+
+	_, err := manager.ApplyDeployment(context.Background(), caller, DeploymentApply{
+		ProviderName:     "local",
+		CallerPluginName: "github",
+		Spec: coreworkflow.DeploymentSpec{
+			ID:     "triage",
+			Target: testWorkflowPluginTarget("github", "issues.unknown", nil),
+		},
+	})
+	if err == nil {
+		t.Fatal("ApplyDeployment error = nil, want validation/authorization failure")
+	}
+	if provider.putExecutionReferenceCalls != 0 {
+		t.Fatalf("PutExecutionReference calls = %d, want 0 before provider apply", provider.putExecutionReferenceCalls)
+	}
+	if len(provider.refs) != 0 {
+		t.Fatalf("execution refs = %d, want 0", len(provider.refs))
+	}
+	if len(provider.definitions) != 0 {
+		t.Fatalf("definitions = %d, want 0", len(provider.definitions))
+	}
+}
+
+func TestApplyDeploymentRevokesExecutionRefWhenProviderApplyFails(t *testing.T) {
+	t.Parallel()
+
+	provider := newTestWorkflowProvider()
+	provider.applyWorkflowDefinitionErr = errors.New("apply failed")
+	manager := New(Config{
+		Providers: testutil.NewProviderRegistry(t, &coretesting.StubIntegration{
+			N:        "github",
+			ConnMode: core.ConnectionModeNone,
+			CatalogVal: &catalog.Catalog{
+				Name:       "github",
+				Operations: []catalog.CatalogOperation{{ID: "issues.triage", Method: "POST"}},
+			},
+		}),
+		Workflow: testWorkflowControl{provider: provider},
+	})
+	permissions := principal.CompilePermissions([]core.AccessPermission{{
+		Plugin:     "github",
+		Operations: []string{"issues.triage"},
+	}})
+	caller := principal.Canonicalize(&principal.Principal{
+		SubjectID:        principal.UserSubjectID("ada"),
+		UserID:           "ada",
+		Kind:             principal.KindUser,
+		TokenPermissions: permissions,
+		Scopes:           principal.PermissionPlugins(permissions),
+	})
+
+	_, err := manager.ApplyDeployment(context.Background(), caller, DeploymentApply{
+		ProviderName:     "local",
+		CallerPluginName: "github",
+		Spec: coreworkflow.DeploymentSpec{
+			ID:     "triage",
+			Target: workflowManagerStepsPluginTarget(),
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "apply failed") {
+		t.Fatalf("ApplyDeployment error = %v, want provider apply failure", err)
+	}
+	if provider.putExecutionReferenceCalls != 2 {
+		t.Fatalf("PutExecutionReference calls = %d, want 2 (create + revoke)", provider.putExecutionReferenceCalls)
+	}
+	if len(provider.refs) != 1 {
+		t.Fatalf("execution refs = %d, want 1 revoked ref", len(provider.refs))
+	}
+	for _, ref := range provider.refs {
+		if ref == nil || ref.RevokedAt == nil {
+			t.Fatalf("execution ref = %#v, want revoked after failed apply", ref)
+		}
+	}
+	if len(provider.definitions) != 0 {
+		t.Fatalf("definitions = %d, want 0 after failed apply", len(provider.definitions))
+	}
+}
+
+func TestApplyDeploymentRevokesExecutionRefWhenDeploymentTargetMismatch(t *testing.T) {
+	t.Parallel()
+
+	provider := newTestWorkflowProvider()
+	provider.applyWorkflowDefinitionHook = func(req coreworkflow.ApplyDeploymentRequest) (*coreworkflow.Deployment, error) {
+		deployment := &coreworkflow.Deployment{
+			Spec: coreworkflow.DeploymentSpec{
+				ID:     req.Spec.ID,
+				Target: testWorkflowPluginTarget("github", "issues.other", nil),
+			},
+			Status:            coreworkflow.DeploymentStatusActive,
+			AppliedGeneration: req.Spec.Generation,
+			Binding:           req.Binding,
+		}
+		if req.Binding != nil {
+			deployment.SpecDigest = req.Binding.SpecDigest
+			deployment.TargetDigest = req.Binding.TargetDigest
+			deployment.ActionTableDigest = req.Binding.ActionTableDigest
+		}
+		return deployment, nil
+	}
+	manager := New(Config{
+		Providers: testutil.NewProviderRegistry(t, &coretesting.StubIntegration{
+			N:        "github",
+			ConnMode: core.ConnectionModeNone,
+			CatalogVal: &catalog.Catalog{
+				Name: "github",
+				Operations: []catalog.CatalogOperation{
+					{ID: "issues.triage", Method: "POST"},
+					{ID: "issues.other", Method: "POST"},
+				},
+			},
+		}),
+		Workflow: testWorkflowControl{provider: provider},
+	})
+	permissions := principal.CompilePermissions([]core.AccessPermission{{
+		Plugin:     "github",
+		Operations: []string{"issues.triage", "issues.other"},
+	}})
+	caller := principal.Canonicalize(&principal.Principal{
+		SubjectID:        principal.UserSubjectID("ada"),
+		UserID:           "ada",
+		Kind:             principal.KindUser,
+		TokenPermissions: permissions,
+		Scopes:           principal.PermissionPlugins(permissions),
+	})
+
+	_, err := manager.ApplyDeployment(context.Background(), caller, DeploymentApply{
+		ProviderName:     "local",
+		CallerPluginName: "github",
+		Spec: coreworkflow.DeploymentSpec{
+			ID:     "triage",
+			Target: workflowManagerStepsPluginTarget(),
+		},
+	})
+	if !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("ApplyDeployment error = %v, want not found from deployment/ref mismatch", err)
+	}
+	for _, ref := range provider.refs {
+		if ref == nil || ref.RevokedAt == nil {
+			t.Fatalf("execution ref = %#v, want revoked after deployment mismatch", ref)
+		}
+	}
+	if len(provider.definitions) != 0 {
+		t.Fatalf("definitions = %d, want 0 after mismatch rejection", len(provider.definitions))
+	}
+}
+
+func TestDeploymentStartRunFailureKeepsDefinitionAndExecutionRefActive(t *testing.T) {
+	t.Parallel()
+
+	provider := newTestWorkflowProvider()
+	startAttempts := 0
+	provider.startRunHook = func(req coreworkflow.StartRunRequest) (*coreworkflow.Run, error) {
+		startAttempts++
+		if startAttempts == 1 {
+			return nil, errors.New("start failed")
+		}
+		run := &coreworkflow.Run{
+			ID:           "run-started",
+			Status:       coreworkflow.RunStatusRunning,
+			WorkflowKey:  req.WorkflowKey,
+			Target:       req.Target,
+			ExecutionRef: req.ExecutionRef,
+			CreatedBy:    req.CreatedBy,
+		}
+		provider.runs[run.ID] = run
+		copied := *run
+		return &copied, nil
+	}
+	manager := New(Config{
+		Providers: testutil.NewProviderRegistry(t, &coretesting.StubIntegration{
+			N:        "github",
+			ConnMode: core.ConnectionModeNone,
+			CatalogVal: &catalog.Catalog{
+				Name:       "github",
+				Operations: []catalog.CatalogOperation{{ID: "issues.triage", Method: "POST"}},
+			},
+		}),
+		Workflow: testWorkflowControl{provider: provider},
+	})
+	permissions := principal.CompilePermissions([]core.AccessPermission{{
+		Plugin:     "github",
+		Operations: []string{"issues.triage"},
+	}})
+	caller := principal.Canonicalize(&principal.Principal{
+		SubjectID:        principal.UserSubjectID("ada"),
+		UserID:           "ada",
+		Kind:             principal.KindUser,
+		TokenPermissions: permissions,
+		Scopes:           principal.PermissionPlugins(permissions),
+	})
+
+	deployment, err := manager.ApplyDeployment(context.Background(), caller, DeploymentApply{
+		ProviderName:     "local",
+		CallerPluginName: "github",
+		Spec: coreworkflow.DeploymentSpec{
+			ID:     "triage",
+			Target: workflowManagerStepsPluginTarget(),
+		},
+	})
+	if err != nil {
+		t.Fatalf("ApplyDeployment: %v", err)
+	}
+	refID := deployment.ExecutionRef.ID
+
+	_, err = manager.StartRun(context.Background(), caller, RunStart{
+		CallerPluginName: "github",
+		DeploymentID:     "triage",
+		WorkflowKey:      "github:issues:triage",
+	})
+	if err == nil || !strings.Contains(err.Error(), "start failed") {
+		t.Fatalf("StartRun(first) error = %v, want start failure", err)
+	}
+	if len(provider.runs) != 0 {
+		t.Fatalf("runs after failed start = %d, want 0", len(provider.runs))
+	}
+	storedRef := provider.refs[refID]
+	if storedRef == nil || storedRef.RevokedAt != nil {
+		t.Fatalf("execution ref after failed start = %#v, want active", storedRef)
+	}
+	if provider.definitions["triage"] == nil {
+		t.Fatal("definition missing after failed start, want stored definition")
+	}
+
+	run, err := manager.StartRun(context.Background(), caller, RunStart{
+		CallerPluginName: "github",
+		DeploymentID:     "triage",
+		WorkflowKey:      "github:issues:triage",
+	})
+	if err != nil {
+		t.Fatalf("StartRun(retry): %v", err)
+	}
+	if run == nil || run.Run == nil {
+		t.Fatalf("retry run = %#v, want managed run", run)
+	}
+	if len(provider.runs) != 1 {
+		t.Fatalf("runs after retry = %d, want 1", len(provider.runs))
+	}
+}
+
+func TestAdHocStartRunFailureRevokesNewlyCreatedExecutionRef(t *testing.T) {
+	t.Parallel()
+
+	provider := newTestWorkflowProvider()
+	provider.startRunHook = func(coreworkflow.StartRunRequest) (*coreworkflow.Run, error) {
+		return nil, errors.New("start failed")
+	}
+	manager := New(Config{
+		Providers: testutil.NewProviderRegistry(t, &coretesting.StubIntegration{
+			N:        "github",
+			ConnMode: core.ConnectionModeNone,
+			CatalogVal: &catalog.Catalog{
+				Name:       "github",
+				Operations: []catalog.CatalogOperation{{ID: "issues.triage", Method: "POST"}},
+			},
+		}),
+		Workflow: testWorkflowControl{provider: provider},
+	})
+	permissions := principal.CompilePermissions([]core.AccessPermission{{
+		Plugin:     "github",
+		Operations: []string{"issues.triage"},
+	}})
+	caller := principal.Canonicalize(&principal.Principal{
+		SubjectID:        principal.UserSubjectID("ada"),
+		UserID:           "ada",
+		Kind:             principal.KindUser,
+		TokenPermissions: permissions,
+		Scopes:           principal.PermissionPlugins(permissions),
+	})
+	req := RunStart{
+		ProviderName:     "local",
+		CallerPluginName: "github",
+		IdempotencyKey:   "adhoc-start",
+		WorkflowKey:      "github:issues:triage",
+		Target:           testWorkflowPluginTarget("github", "issues.triage", nil),
+	}
+
+	_, err := manager.StartRun(context.Background(), caller, req)
+	if err == nil || !strings.Contains(err.Error(), "start failed") {
+		t.Fatalf("StartRun error = %v, want start failure", err)
+	}
+	if len(provider.runs) != 0 {
+		t.Fatalf("runs = %d, want 0", len(provider.runs))
+	}
+	if len(provider.refs) != 1 {
+		t.Fatalf("execution refs = %d, want 1 revoked ref", len(provider.refs))
+	}
+	for _, ref := range provider.refs {
+		if ref == nil || ref.RevokedAt == nil {
+			t.Fatalf("execution ref = %#v, want revoked after ad-hoc start failure", ref)
+		}
+	}
+}
+
+func TestRunMatchesExecutionRefAcceptsTargetDigestOnly(t *testing.T) {
+	t.Parallel()
+
+	target := workflowManagerStepsPluginTarget()
+	targetDigest, err := coreworkflow.TargetFingerprint(target)
+	if err != nil {
+		t.Fatalf("TargetFingerprint: %v", err)
+	}
+	ref := &coreworkflow.ExecutionReference{
+		ID:           "workflow_run:run-1",
+		ProviderName: "local",
+		Target:       target,
+		TargetDigest: targetDigest,
+	}
+	run := &coreworkflow.Run{
+		ID:           "run-1",
+		ExecutionRef: "workflow_run:run-1",
+		TargetDigest: targetDigest,
+	}
+	if !runMatchesExecutionRef("local", run, ref) {
+		t.Fatalf("runMatchesExecutionRef returned false for target-digest-only run")
 	}
 }
 
@@ -2307,7 +2732,7 @@ type testWorkflowProvider struct {
 	coreworkflow.Provider
 	refs                            map[string]*coreworkflow.ExecutionReference
 	runs                            map[string]*coreworkflow.Run
-	deployments                     map[string]*coreworkflow.Deployment
+	definitions                     map[string]*coreworkflow.Deployment
 	schedules                       map[string]*coreworkflow.Schedule
 	eventTriggers                   map[string]*coreworkflow.EventTrigger
 	startRunRequests                []coreworkflow.StartRunRequest
@@ -2316,21 +2741,21 @@ type testWorkflowProvider struct {
 	listRunsHook                    func(coreworkflow.ListRunsRequest) (*coreworkflow.ListRunsResponse, error)
 	upsertedSchedules               []coreworkflow.UpsertScheduleRequest
 	upsertedEventTriggers           []coreworkflow.UpsertEventTriggerRequest
-	compileRequests                 []coreworkflow.PlanWorkflowRequest
-	compileErr                      error
 	signalOrStartErr                error
 	signalOrStartCalls              int
 	publishedEvents                 []coreworkflow.PublishEventRequest
 	getMissingExecutionReferenceErr error
 	putExecutionReferenceHook       func(*coreworkflow.ExecutionReference)
 	putExecutionReferenceCalls      int
+	applyWorkflowDefinitionErr      error
+	applyWorkflowDefinitionHook     func(coreworkflow.ApplyDeploymentRequest) (*coreworkflow.Deployment, error)
 }
 
 func newTestWorkflowProvider() *testWorkflowProvider {
 	return &testWorkflowProvider{
 		refs:          map[string]*coreworkflow.ExecutionReference{},
 		runs:          map[string]*coreworkflow.Run{},
-		deployments:   map[string]*coreworkflow.Deployment{},
+		definitions:   map[string]*coreworkflow.Deployment{},
 		schedules:     map[string]*coreworkflow.Schedule{},
 		eventTriggers: map[string]*coreworkflow.EventTrigger{},
 	}
@@ -2502,24 +2927,20 @@ func (p *testWorkflowProvider) PublishEvent(_ context.Context, req coreworkflow.
 	return nil
 }
 
-func (p *testWorkflowProvider) PlanWorkflow(_ context.Context, req coreworkflow.PlanWorkflowRequest) (*coreworkflow.CompileTargetResponse, error) {
-	p.compileRequests = append(p.compileRequests, req)
-	if p.compileErr != nil {
-		return nil, p.compileErr
+func (p *testWorkflowProvider) ApplyWorkflowDefinition(_ context.Context, req coreworkflow.ApplyDeploymentRequest) (*coreworkflow.Deployment, error) {
+	if p.applyWorkflowDefinitionHook != nil {
+		return p.applyWorkflowDefinitionHook(req)
 	}
-	return &coreworkflow.CompileTargetResponse{
-		AcceptedSpecDigest: req.SpecDigest,
-		ProviderPlanID:     "plan-test",
-		ProviderPlanDigest: "plan-digest-" + req.TargetDigest[:12],
-	}, nil
-}
-
-func (p *testWorkflowProvider) ApplyWorkflowDeployment(_ context.Context, req coreworkflow.ApplyDeploymentRequest) (*coreworkflow.Deployment, error) {
+	if p.applyWorkflowDefinitionErr != nil {
+		return nil, p.applyWorkflowDefinitionErr
+	}
 	deployment := &coreworkflow.Deployment{
 		Spec:               req.Spec,
 		Status:             coreworkflow.DeploymentStatusActive,
 		AppliedGeneration:  req.Spec.Generation,
+		SpecDigest:         "",
 		TargetDigest:       "",
+		ActionTableDigest:  "",
 		ProviderPlanID:     "",
 		ProviderPlanDigest: "",
 		Binding:            req.Binding,
@@ -2527,34 +2948,32 @@ func (p *testWorkflowProvider) ApplyWorkflowDeployment(_ context.Context, req co
 	if req.Spec.Paused {
 		deployment.Status = coreworkflow.DeploymentStatusPaused
 	}
-	if req.Plan != nil {
-		deployment.ProviderPlanID = req.Plan.ProviderPlanID
-		deployment.ProviderPlanDigest = req.Plan.ProviderPlanDigest
-		if req.Binding != nil {
-			deployment.TargetDigest = req.Binding.TargetDigest
-		}
+	if req.Binding != nil {
+		deployment.SpecDigest = req.Binding.SpecDigest
+		deployment.TargetDigest = req.Binding.TargetDigest
+		deployment.ActionTableDigest = req.Binding.ActionTableDigest
 	}
-	p.deployments[strings.TrimSpace(req.Spec.ID)] = deployment
+	p.definitions[strings.TrimSpace(req.Spec.ID)] = deployment
 	if schedule := workflowScheduleFromDeployment(deployment, p.refs[workflowExecutionRefID(nil, deployment)]); schedule != nil {
 		p.upsertedSchedules = append(p.upsertedSchedules, coreworkflow.UpsertScheduleRequest{
-			ScheduleID:   schedule.ID,
-			Cron:         schedule.Cron,
-			Timezone:     schedule.Timezone,
-			Target:       schedule.Target,
-			Paused:       schedule.Paused,
-			ExecutionRef: schedule.ExecutionRef,
-			PlanBinding:  req.Binding,
+			ScheduleID:        schedule.ID,
+			Cron:              schedule.Cron,
+			Timezone:          schedule.Timezone,
+			Target:            schedule.Target,
+			Paused:            schedule.Paused,
+			ExecutionRef:      schedule.ExecutionRef,
+			DefinitionBinding: req.Binding,
 		})
 		p.schedules[schedule.ID] = schedule
 	}
 	if trigger := workflowEventTriggerFromDeployment(deployment, p.refs[workflowExecutionRefID(nil, deployment)]); trigger != nil {
 		p.upsertedEventTriggers = append(p.upsertedEventTriggers, coreworkflow.UpsertEventTriggerRequest{
-			TriggerID:    trigger.ID,
-			Match:        trigger.Match,
-			Target:       trigger.Target,
-			Paused:       trigger.Paused,
-			ExecutionRef: trigger.ExecutionRef,
-			PlanBinding:  req.Binding,
+			TriggerID:         trigger.ID,
+			Match:             trigger.Match,
+			Target:            trigger.Target,
+			Paused:            trigger.Paused,
+			ExecutionRef:      trigger.ExecutionRef,
+			DefinitionBinding: req.Binding,
 		})
 		p.eventTriggers[trigger.ID] = trigger
 	}
@@ -2562,9 +2981,9 @@ func (p *testWorkflowProvider) ApplyWorkflowDeployment(_ context.Context, req co
 	return &copied, nil
 }
 
-func (p *testWorkflowProvider) GetWorkflowDeployment(_ context.Context, req coreworkflow.GetDeploymentRequest) (*coreworkflow.Deployment, error) {
-	id := strings.TrimSpace(req.DeploymentID)
-	deployment := p.deployments[id]
+func (p *testWorkflowProvider) GetWorkflowDefinition(_ context.Context, req coreworkflow.GetDeploymentRequest) (*coreworkflow.Deployment, error) {
+	id := strings.TrimSpace(req.DefinitionID)
+	deployment := p.definitions[id]
 	if deployment == nil {
 		if schedule := p.schedules[id]; schedule != nil {
 			deployment = &coreworkflow.Deployment{
@@ -2619,25 +3038,25 @@ func (p *testWorkflowProvider) GetWorkflowDeployment(_ context.Context, req core
 	return &copied, nil
 }
 
-func (p *testWorkflowProvider) ListWorkflowDeployments(context.Context, coreworkflow.ListDeploymentsRequest) (*coreworkflow.ListDeploymentsResponse, error) {
+func (p *testWorkflowProvider) ListWorkflowDefinitions(context.Context, coreworkflow.ListDeploymentsRequest) (*coreworkflow.ListDeploymentsResponse, error) {
 	out := &coreworkflow.ListDeploymentsResponse{}
-	for _, deployment := range p.deployments {
+	for _, deployment := range p.definitions {
 		copied := *deployment
 		out.Deployments = append(out.Deployments, &copied)
 	}
 	return out, nil
 }
 
-func (p *testWorkflowProvider) DeleteWorkflowDeployment(_ context.Context, req coreworkflow.DeleteDeploymentRequest) error {
-	id := strings.TrimSpace(req.DeploymentID)
-	delete(p.deployments, id)
+func (p *testWorkflowProvider) DeleteWorkflowDefinition(_ context.Context, req coreworkflow.DeleteDeploymentRequest) error {
+	id := strings.TrimSpace(req.DefinitionID)
+	delete(p.definitions, id)
 	delete(p.schedules, id)
 	delete(p.eventTriggers, id)
 	return nil
 }
 
-func (p *testWorkflowProvider) SetWorkflowDeploymentPaused(ctx context.Context, req coreworkflow.SetDeploymentPausedRequest) (*coreworkflow.Deployment, error) {
-	deployment, err := p.GetWorkflowDeployment(ctx, coreworkflow.GetDeploymentRequest{DeploymentID: req.DeploymentID})
+func (p *testWorkflowProvider) SetWorkflowDefinitionPaused(ctx context.Context, req coreworkflow.SetDeploymentPausedRequest) (*coreworkflow.Deployment, error) {
+	deployment, err := p.GetWorkflowDefinition(ctx, coreworkflow.GetDeploymentRequest{DefinitionID: req.DefinitionID})
 	if err != nil {
 		return nil, err
 	}
@@ -2647,12 +3066,12 @@ func (p *testWorkflowProvider) SetWorkflowDeploymentPaused(ctx context.Context, 
 	} else {
 		deployment.Status = coreworkflow.DeploymentStatusActive
 	}
-	p.deployments[strings.TrimSpace(req.DeploymentID)] = deployment
+	p.definitions[strings.TrimSpace(req.DefinitionID)] = deployment
 	return deployment, nil
 }
 
 func (p *testWorkflowProvider) SetWorkflowActivationPaused(ctx context.Context, req coreworkflow.SetActivationPausedRequest) (*coreworkflow.Deployment, error) {
-	deployment, err := p.GetWorkflowDeployment(ctx, coreworkflow.GetDeploymentRequest{DeploymentID: req.DeploymentID})
+	deployment, err := p.GetWorkflowDefinition(ctx, coreworkflow.GetDeploymentRequest{DefinitionID: req.DefinitionID})
 	if err != nil {
 		return nil, err
 	}
@@ -2661,7 +3080,7 @@ func (p *testWorkflowProvider) SetWorkflowActivationPaused(ctx context.Context, 
 			deployment.Spec.Activations[i].Paused = req.Paused
 		}
 	}
-	p.deployments[strings.TrimSpace(req.DeploymentID)] = deployment
+	p.definitions[strings.TrimSpace(req.DefinitionID)] = deployment
 	return deployment, nil
 }
 

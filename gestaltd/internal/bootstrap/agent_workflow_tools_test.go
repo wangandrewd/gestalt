@@ -2141,15 +2141,7 @@ func (p *workflowSystemToolRecordingProvider) SignalOrStartRun(context.Context, 
 	return &coreworkflow.SignalRunResponse{Run: &coreworkflow.Run{}}, nil
 }
 
-func (p *workflowSystemToolRecordingProvider) PlanWorkflow(_ context.Context, req coreworkflow.PlanWorkflowRequest) (*coreworkflow.CompileTargetResponse, error) {
-	return &coreworkflow.CompileTargetResponse{
-		AcceptedSpecDigest: req.SpecDigest,
-		ProviderPlanID:     "plan-test",
-		ProviderPlanDigest: "plan-test-" + req.TargetDigest,
-	}, nil
-}
-
-func (p *workflowSystemToolRecordingProvider) ApplyWorkflowDeployment(ctx context.Context, req coreworkflow.ApplyDeploymentRequest) (*coreworkflow.Deployment, error) {
+func (p *workflowSystemToolRecordingProvider) ApplyWorkflowDefinition(ctx context.Context, req coreworkflow.ApplyDeploymentRequest) (*coreworkflow.Deployment, error) {
 	if len(req.Spec.Activations) == 1 && req.Spec.Activations[0].Schedule != nil {
 		activation := req.Spec.Activations[0]
 		executionRef := ""
@@ -2157,13 +2149,13 @@ func (p *workflowSystemToolRecordingProvider) ApplyWorkflowDeployment(ctx contex
 			executionRef = req.Binding.ExecutionRef
 		}
 		if _, err := p.UpsertSchedule(ctx, coreworkflow.UpsertScheduleRequest{
-			ScheduleID:   req.Spec.ID,
-			Cron:         activation.Schedule.Cron,
-			Timezone:     activation.Schedule.Timezone,
-			Target:       req.Spec.Target,
-			Paused:       req.Spec.Paused || activation.Paused,
-			ExecutionRef: executionRef,
-			PlanBinding:  req.Binding,
+			ScheduleID:        req.Spec.ID,
+			Cron:              activation.Schedule.Cron,
+			Timezone:          activation.Schedule.Timezone,
+			Target:            req.Spec.Target,
+			Paused:            req.Spec.Paused || activation.Paused,
+			ExecutionRef:      executionRef,
+			DefinitionBinding: req.Binding,
 		}); err != nil {
 			return nil, err
 		}
@@ -2175,8 +2167,8 @@ func (p *workflowSystemToolRecordingProvider) ApplyWorkflowDeployment(ctx contex
 	return &coreworkflow.Deployment{Spec: req.Spec, Status: status, Binding: req.Binding}, nil
 }
 
-func (p *workflowSystemToolRecordingProvider) GetWorkflowDeployment(_ context.Context, req coreworkflow.GetDeploymentRequest) (*coreworkflow.Deployment, error) {
-	if schedule := p.schedules[req.DeploymentID]; schedule != nil {
+func (p *workflowSystemToolRecordingProvider) GetWorkflowDefinition(_ context.Context, req coreworkflow.GetDeploymentRequest) (*coreworkflow.Deployment, error) {
+	if schedule := p.schedules[req.DefinitionID]; schedule != nil {
 		return &coreworkflow.Deployment{
 			Spec: coreworkflow.DeploymentSpec{
 				ID:     schedule.ID,
@@ -2199,7 +2191,7 @@ func (p *workflowSystemToolRecordingProvider) GetWorkflowDeployment(_ context.Co
 	return nil, core.ErrNotFound
 }
 
-func (p *workflowSystemToolRecordingProvider) ListWorkflowDeployments(context.Context, coreworkflow.ListDeploymentsRequest) (*coreworkflow.ListDeploymentsResponse, error) {
+func (p *workflowSystemToolRecordingProvider) ListWorkflowDefinitions(context.Context, coreworkflow.ListDeploymentsRequest) (*coreworkflow.ListDeploymentsResponse, error) {
 	out := &coreworkflow.ListDeploymentsResponse{}
 	for _, schedule := range p.schedules {
 		out.Deployments = append(out.Deployments, &coreworkflow.Deployment{
@@ -2224,20 +2216,20 @@ func (p *workflowSystemToolRecordingProvider) ListWorkflowDeployments(context.Co
 	return out, nil
 }
 
-func (p *workflowSystemToolRecordingProvider) DeleteWorkflowDeployment(_ context.Context, req coreworkflow.DeleteDeploymentRequest) error {
-	delete(p.schedules, req.DeploymentID)
+func (p *workflowSystemToolRecordingProvider) DeleteWorkflowDefinition(_ context.Context, req coreworkflow.DeleteDeploymentRequest) error {
+	delete(p.schedules, req.DefinitionID)
 	return nil
 }
 
-func (p *workflowSystemToolRecordingProvider) SetWorkflowDeploymentPaused(ctx context.Context, req coreworkflow.SetDeploymentPausedRequest) (*coreworkflow.Deployment, error) {
-	if schedule := p.schedules[req.DeploymentID]; schedule != nil {
+func (p *workflowSystemToolRecordingProvider) SetWorkflowDefinitionPaused(ctx context.Context, req coreworkflow.SetDeploymentPausedRequest) (*coreworkflow.Deployment, error) {
+	if schedule := p.schedules[req.DefinitionID]; schedule != nil {
 		schedule.Paused = req.Paused
 	}
-	return p.GetWorkflowDeployment(ctx, coreworkflow.GetDeploymentRequest{DeploymentID: req.DeploymentID})
+	return p.GetWorkflowDefinition(ctx, coreworkflow.GetDeploymentRequest{DefinitionID: req.DefinitionID})
 }
 
 func (p *workflowSystemToolRecordingProvider) SetWorkflowActivationPaused(ctx context.Context, req coreworkflow.SetActivationPausedRequest) (*coreworkflow.Deployment, error) {
-	return p.SetWorkflowDeploymentPaused(ctx, coreworkflow.SetDeploymentPausedRequest{DeploymentID: req.DeploymentID, Paused: req.Paused})
+	return p.SetWorkflowDefinitionPaused(ctx, coreworkflow.SetDeploymentPausedRequest{DefinitionID: req.DefinitionID, Paused: req.Paused})
 }
 
 func (p *workflowSystemToolRecordingProvider) DeliverWorkflowEvent(context.Context, coreworkflow.PublishEventRequest) (*coreworkflow.DeliverEventResponse, error) {

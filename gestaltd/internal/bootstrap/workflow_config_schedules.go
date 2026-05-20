@@ -42,7 +42,6 @@ const (
 	workflowConfigDeploymentKindSchedule     = "schedule"
 	workflowConfigDeploymentKindEventTrigger = "event_trigger"
 	workflowConfigSemanticsVersionSteps      = "workflow_steps_v1"
-	workflowConfigTargetCanonicalizationV1   = "target_fingerprint_v1"
 )
 
 func reconcileWorkflowConfigSchedules(ctx context.Context, cfg *config.Config, runtime *workflowRuntime, includeProvider workflowConfigProviderFilter) error {
@@ -68,13 +67,13 @@ func reconcileWorkflowConfigSchedules(ctx context.Context, cfg *config.Config, r
 		}
 		deploymentProvider, ok := provider.(coreworkflow.DeploymentProvider)
 		if !ok {
-			return fmt.Errorf("bootstrap: workflow schedule %q for plugin %q: workflow provider %q does not support deployments", desiredEntry.ScheduleKey, pluginName, providerName)
+			return fmt.Errorf("bootstrap: workflow schedule %q for plugin %q: workflow provider %q does not support definitions", desiredEntry.ScheduleKey, pluginName, providerName)
 		}
 		spec := workflowConfigScheduleDeploymentSpec(desiredEntry, target, schedule)
 		existingExecutionRef := ""
 		providerCtx := invocation.WithWorkflowContextString(ctx, "plugin", pluginName)
-		existing, err := deploymentProvider.GetWorkflowDeployment(providerCtx, coreworkflow.GetDeploymentRequest{
-			DeploymentID: desiredEntry.ScheduleID,
+		existing, err := deploymentProvider.GetWorkflowDefinition(providerCtx, coreworkflow.GetDeploymentRequest{
+			DefinitionID: desiredEntry.ScheduleID,
 		})
 		switch {
 		case err == nil:
@@ -84,7 +83,7 @@ func reconcileWorkflowConfigSchedules(ctx context.Context, cfg *config.Config, r
 		case isWorkflowObjectNotFound(err):
 			existing = nil
 		default:
-			return fmt.Errorf("bootstrap: get workflow deployment %q for plugin %q: %w", desiredEntry.ScheduleID, pluginName, err)
+			return fmt.Errorf("bootstrap: get workflow definition %q for plugin %q: %w", desiredEntry.ScheduleID, pluginName, err)
 		}
 		if existing != nil && existing.Binding != nil {
 			existingExecutionRef = strings.TrimSpace(existing.Binding.ExecutionRef)
@@ -103,6 +102,8 @@ func reconcileWorkflowConfigSchedules(ctx context.Context, cfg *config.Config, r
 		if err != nil {
 			return fmt.Errorf("bootstrap: workflow schedule %q for plugin %q: %w", desiredEntry.ScheduleKey, pluginName, err)
 		}
+		desiredExecutionRef.SourceDefinitionID = desiredEntry.ScheduleID
+		desiredExecutionRef.SourceDefinitionGeneration = spec.Generation
 		targetDigest, err := coreworkflow.TargetFingerprint(target)
 		if err != nil {
 			return fmt.Errorf("bootstrap: workflow schedule %q for plugin %q target digest: %w", desiredEntry.ScheduleKey, pluginName, err)
@@ -115,22 +116,8 @@ func reconcileWorkflowConfigSchedules(ctx context.Context, cfg *config.Config, r
 		if err != nil {
 			return fmt.Errorf("bootstrap: workflow schedule %q for plugin %q spec digest: %w", desiredEntry.ScheduleKey, pluginName, err)
 		}
-		plan, err := deploymentProvider.PlanWorkflow(providerCtx, coreworkflow.PlanWorkflowRequest{
-			Spec:                          spec,
-			SpecDigest:                    specDigest,
-			TargetDigest:                  targetDigest,
-			ActionTableDigest:             actionTableDigest,
-			TargetCanonicalizationVersion: workflowConfigTargetCanonicalizationV1,
-			WorkflowSemanticsVersion:      workflowConfigSemanticsVersionSteps,
-		})
-		if err != nil {
-			return fmt.Errorf("bootstrap: plan workflow schedule %q for plugin %q: %w", desiredEntry.ScheduleKey, pluginName, err)
-		}
-		if plan == nil || strings.TrimSpace(plan.ProviderPlanDigest) == "" {
-			return fmt.Errorf("bootstrap: workflow schedule %q for plugin %q provider returned empty plan digest", desiredEntry.ScheduleKey, pluginName)
-		}
 		desiredExecutionRef.TargetDigest = targetDigest
-		desiredExecutionRef.ProviderPlanDigest = strings.TrimSpace(plan.ProviderPlanDigest)
+		desiredExecutionRef.ActionTableDigest = actionTableDigest
 		desiredExecutionRef.SemanticsVersion = workflowConfigSemanticsVersionSteps
 		executionRefs, err := workflowExecutionReferenceStore(providerName, provider)
 		if err != nil {
@@ -147,30 +134,27 @@ func reconcileWorkflowConfigSchedules(ctx context.Context, cfg *config.Config, r
 			return fmt.Errorf("bootstrap: store workflow execution ref for schedule %q on plugin %q: %w", desiredEntry.ScheduleKey, pluginName, err)
 		}
 		binding := &coreworkflow.DeploymentBinding{
-			ID:                     workflowConfigSHA256(strings.Join([]string{"config-binding", providerName, desiredEntry.ScheduleID, executionRefID, strings.TrimSpace(plan.ProviderPlanDigest)}, "\x00")),
-			ExecutionRef:           executionRefID,
-			ExecutionRefGeneration: desiredExecutionRef.Generation,
-			ExecutionRefSeal:       strings.TrimSpace(desiredExecutionRef.Seal),
-			DeploymentID:           desiredEntry.ScheduleID,
-			DeploymentGeneration:   spec.Generation,
-			SpecDigest:             specDigest,
-			TargetDigest:           targetDigest,
-			ActionTableDigest:      actionTableDigest,
-			ProviderPlanID:         strings.TrimSpace(plan.ProviderPlanID),
-			ProviderPlanDigest:     strings.TrimSpace(plan.ProviderPlanDigest),
-			SemanticsVersion:       workflowConfigSemanticsVersionSteps,
-			IdempotencyKey:         desiredEntry.ScheduleID,
+			ID:                       workflowConfigSHA256(strings.Join([]string{"config-binding", providerName, desiredEntry.ScheduleID, executionRefID, targetDigest, actionTableDigest}, "\x00")),
+			ExecutionRef:             executionRefID,
+			ExecutionRefGeneration:   desiredExecutionRef.Generation,
+			DefinitionID:             desiredEntry.ScheduleID,
+			DefinitionGeneration:     spec.Generation,
+			SpecDigest:               specDigest,
+			TargetDigest:             targetDigest,
+			ActionTableDigest:        actionTableDigest,
+			PermissionsDigest:        desiredExecutionRef.PermissionsDigest,
+			WorkflowSemanticsVersion: workflowConfigSemanticsVersionSteps,
+			RequestID:                desiredEntry.ScheduleID,
 		}
-		if _, err := deploymentProvider.ApplyWorkflowDeployment(providerCtx, coreworkflow.ApplyDeploymentRequest{
+		if _, err := deploymentProvider.ApplyWorkflowDefinition(providerCtx, coreworkflow.ApplyDeploymentRequest{
 			Spec:      spec,
-			Plan:      plan,
 			Binding:   binding,
 			RequestID: desiredEntry.ScheduleID,
 		}); err != nil {
 			if createdExecutionRef {
 				_ = workflowRevokeExecutionRefByID(ctx, executionRefs, executionRefID)
 			}
-			return fmt.Errorf("bootstrap: workflow deployment %q for plugin %q: %w", desiredEntry.ScheduleKey, pluginName, err)
+			return fmt.Errorf("bootstrap: workflow definition %q for plugin %q: %w", desiredEntry.ScheduleKey, pluginName, err)
 		}
 		if replacedUnreadableExecutionRef != "" {
 			workflowLogReplacedUnreadableExecutionRef(ctx, "schedule", desiredEntry.ScheduleKey, desiredEntry.ScheduleID, providerName, pluginName, replacedUnreadableExecutionRef, executionRefID, replacedUnreadableExecutionRefErr)
@@ -265,18 +249,18 @@ func cleanupRemovedWorkflowConfigSchedules(ctx context.Context, runtime *workflo
 		}
 		deploymentProvider, ok := provider.(coreworkflow.DeploymentProvider)
 		if !ok {
-			workflowLogSkippedConfigWorkflowCleanup(ctx, "deployments", providerName, fmt.Errorf("workflow provider does not support deployments"))
+			workflowLogSkippedConfigWorkflowCleanup(ctx, "definitions", providerName, fmt.Errorf("workflow provider does not support definitions"))
 			continue
 		}
-		deployments, err := deploymentProvider.ListWorkflowDeployments(ctx, coreworkflow.ListDeploymentsRequest{
+		definitions, err := deploymentProvider.ListWorkflowDefinitions(ctx, coreworkflow.ListDeploymentsRequest{
 			Labels: map[string]string{workflowConfigDeploymentLabelKind: workflowConfigDeploymentKindSchedule},
 		})
 		if err != nil {
-			workflowLogSkippedConfigWorkflowCleanup(ctx, "deployments", providerName, err)
+			workflowLogSkippedConfigWorkflowCleanup(ctx, "definitions", providerName, err)
 			continue
 		}
 		var executionRefs coreworkflow.ExecutionReferenceStore
-		for _, deployment := range deployments.Deployments {
+		for _, deployment := range definitions.Deployments {
 			if deployment == nil || !isWorkflowConfigOwnedDeployment(deployment, workflowConfigTargetLabel(deployment.Spec.Target), desiredWorkflowConfigSchedule{ScheduleKey: deployment.Spec.Labels[workflowConfigDeploymentLabelScheduleKey], ScheduleID: deployment.Spec.ID}) {
 				continue
 			}
@@ -285,18 +269,18 @@ func cleanupRemovedWorkflowConfigSchedules(ctx context.Context, runtime *workflo
 			}
 			pluginName := workflowConfigTargetLabel(deployment.Spec.Target)
 			providerCtx := invocation.WithWorkflowContextString(ctx, "plugin", pluginName)
-			if err := deploymentProvider.DeleteWorkflowDeployment(providerCtx, coreworkflow.DeleteDeploymentRequest{DeploymentID: deployment.Spec.ID, Generation: deployment.Spec.Generation}); err != nil && !isWorkflowObjectNotFound(err) {
-				return fmt.Errorf("bootstrap: delete workflow deployment %q for plugin %q: %w", deployment.Spec.ID, pluginName, err)
+			if err := deploymentProvider.DeleteWorkflowDefinition(providerCtx, coreworkflow.DeleteDeploymentRequest{DefinitionID: deployment.Spec.ID, Generation: deployment.Spec.Generation}); err != nil && !isWorkflowObjectNotFound(err) {
+				return fmt.Errorf("bootstrap: delete workflow definition %q for plugin %q: %w", deployment.Spec.ID, pluginName, err)
+			}
+			executionRefID := ""
+			if deployment.Binding != nil {
+				executionRefID = strings.TrimSpace(deployment.Binding.ExecutionRef)
 			}
 			if executionRefs == nil {
 				executionRefs, err = workflowExecutionReferenceStore(providerName, provider)
 				if err != nil {
 					return fmt.Errorf("bootstrap: cleanup workflow schedules for provider %q: %w", providerName, err)
 				}
-			}
-			executionRefID := ""
-			if deployment.Binding != nil {
-				executionRefID = strings.TrimSpace(deployment.Binding.ExecutionRef)
 			}
 			if err := workflowRevokeExecutionRefByID(ctx, executionRefs, executionRefID); err != nil {
 				return fmt.Errorf("bootstrap: revoke workflow execution ref %q for deployment %q on plugin %q: %w", executionRefID, deployment.Spec.ID, pluginName, err)
@@ -661,20 +645,17 @@ func workflowConfigFinalizeExecutionRef(ref *coreworkflow.ExecutionReference) er
 		}
 		ref.TargetDigest = digest
 	}
-	if strings.TrimSpace(ref.ProviderPlanDigest) == "" {
-		ref.ProviderPlanDigest = workflowConfigSHA256(strings.Join([]string{
-			"config-managed",
-			strings.TrimSpace(ref.ProviderName),
-			strings.TrimSpace(ref.TargetDigest),
-		}, "\x00"))
+	if strings.TrimSpace(ref.ActionTableDigest) == "" {
+		digest, err := coreworkflow.TargetActionTableDigest(ref.Target)
+		if err != nil {
+			return err
+		}
+		ref.ActionTableDigest = digest
 	}
 	if ref.Generation == 0 {
 		ref.Generation = 1
 	}
 	ref.PermissionsDigest = workflowConfigPermissionsDigest(ref.Permissions)
-	if strings.TrimSpace(ref.Seal) == "" {
-		ref.Seal = workflowConfigExecutionRefSeal(ref)
-	}
 	return nil
 }
 
@@ -684,24 +665,6 @@ func workflowConfigPermissionsDigest(permissions []core.AccessPermission) string
 		return ""
 	}
 	return workflowConfigSHA256(string(data))
-}
-
-func workflowConfigExecutionRefSeal(ref *coreworkflow.ExecutionReference) string {
-	if ref == nil {
-		return ""
-	}
-	return workflowConfigSHA256(strings.Join([]string{
-		strings.TrimSpace(ref.ID),
-		strings.TrimSpace(ref.ProviderName),
-		strings.TrimSpace(ref.SubjectID),
-		strings.TrimSpace(ref.CredentialSubjectID),
-		strings.TrimSpace(ref.CallerPluginName),
-		strings.TrimSpace(ref.TargetDigest),
-		strings.TrimSpace(ref.ProviderPlanDigest),
-		strings.TrimSpace(ref.PermissionsDigest),
-		strings.TrimSpace(ref.SemanticsVersion),
-		fmt.Sprintf("%d", ref.Generation),
-	}, "\x00"))
 }
 
 func workflowConfigSHA256(value string) string {
@@ -1189,16 +1152,19 @@ func workflowConfigExecutionRefMatches(existing, desired *coreworkflow.Execution
 	if strings.TrimSpace(existing.TargetDigest) != strings.TrimSpace(desired.TargetDigest) {
 		return false
 	}
-	if strings.TrimSpace(existing.ProviderPlanDigest) != strings.TrimSpace(desired.ProviderPlanDigest) {
+	if strings.TrimSpace(existing.ActionTableDigest) != strings.TrimSpace(desired.ActionTableDigest) {
+		return false
+	}
+	if strings.TrimSpace(existing.SourceDefinitionID) != strings.TrimSpace(desired.SourceDefinitionID) {
+		return false
+	}
+	if existing.SourceDefinitionGeneration != desired.SourceDefinitionGeneration {
 		return false
 	}
 	if strings.TrimSpace(existing.PermissionsDigest) != strings.TrimSpace(desired.PermissionsDigest) {
 		return false
 	}
 	if existing.Generation != desired.Generation {
-		return false
-	}
-	if strings.TrimSpace(existing.Seal) != strings.TrimSpace(desired.Seal) {
 		return false
 	}
 	existingJSON, existingErr := json.Marshal(existing.Permissions)

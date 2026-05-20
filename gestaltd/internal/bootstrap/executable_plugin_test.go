@@ -998,11 +998,11 @@ func fakeHostedWorkflowManagerRoundTrip(invocationToken string, env map[string]s
 	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs(runtimehost.HostServiceRelayTokenHeader, token))
 
 	client := proto.NewWorkflowManagerHostClient(conn)
-	created, err := client.ApplyDeployment(ctx, &proto.WorkflowManagerApplyDeploymentRequest{
+	created, err := client.ApplyDefinition(ctx, &proto.WorkflowManagerApplyDefinitionRequest{
 		InvocationToken: invocationToken,
 		ProviderName:    "managed",
 		IdempotencyKey:  "workflow-manager-roundtrip",
-		Spec: &proto.WorkflowDeploymentSpec{
+		Spec: &proto.WorkflowDefinitionSpec{
 			Activations: []*proto.WorkflowActivation{{
 				Id:   "schedule",
 				Mode: proto.WorkflowActivationMode_WORKFLOW_ACTIVATION_MODE_START,
@@ -1032,29 +1032,29 @@ func fakeHostedWorkflowManagerRoundTrip(invocationToken string, env map[string]s
 		},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("apply workflow deployment: %w", err)
+		return nil, fmt.Errorf("apply workflow definition: %w", err)
 	}
-	deploymentID := strings.TrimSpace(created.GetDeployment().GetSpec().GetId())
+	deploymentID := strings.TrimSpace(created.GetDefinition().GetSpec().GetId())
 	if deploymentID == "" {
 		return nil, fmt.Errorf("workflow manager apply did not return a deployment id")
 	}
-	fetched, err := client.GetDeployment(ctx, &proto.WorkflowManagerGetDeploymentRequest{
+	fetched, err := client.GetDefinition(ctx, &proto.WorkflowManagerGetDefinitionRequest{
 		InvocationToken: invocationToken,
-		DeploymentId:    deploymentID,
+		DefinitionId:    deploymentID,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("get workflow deployment: %w", err)
+		return nil, fmt.Errorf("get workflow definition: %w", err)
 	}
 
-	activation := fetched.GetDeployment().GetSpec().GetActivations()[0].GetSchedule()
-	step := fetched.GetDeployment().GetSpec().GetTarget().GetSteps()[0]
+	activation := fetched.GetDefinition().GetSpec().GetActivations()[0].GetSchedule()
+	step := fetched.GetDefinition().GetSpec().GetTarget().GetSteps()[0]
 	return map[string]any{
 		"provider_name":  created.GetProviderName(),
-		"deployment_id":  deploymentID,
+		"definition_id":  deploymentID,
 		"cron":           activation.GetCron(),
 		"operation":      step.GetPlugin().GetOperation(),
-		"activation_id":  fetched.GetDeployment().GetSpec().GetActivations()[0].GetId(),
-		"deployment_gen": fetched.GetDeployment().GetSpec().GetGeneration(),
+		"activation_id":  fetched.GetDefinition().GetSpec().GetActivations()[0].GetId(),
+		"deployment_gen": fetched.GetDefinition().GetSpec().GetGeneration(),
 	}, nil
 }
 
@@ -1550,18 +1550,6 @@ func (m *stubWorkflowManager) DeleteDefinition(_ context.Context, p *principal.P
 	return nil
 }
 
-func (m *stubWorkflowManager) PlanDeployment(_ context.Context, p *principal.Principal, req workflowmanager.DeploymentPlan) (*coreworkflow.CompileTargetResponse, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.subjects = append(m.subjects, subjectIDOf(p))
-	return &coreworkflow.CompileTargetResponse{
-		AcceptedSpecDigest:        "stub-spec-digest",
-		ProviderPlanID:            "stub-plan",
-		ProviderPlanDigest:        "stub-plan-digest",
-		ProviderPlanFormatVersion: "stub",
-	}, nil
-}
-
 func (m *stubWorkflowManager) ApplyDeployment(_ context.Context, p *principal.Principal, req workflowmanager.DeploymentApply) (*workflowmanager.ManagedDeployment, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1573,7 +1561,7 @@ func (m *stubWorkflowManager) ApplyDeployment(_ context.Context, p *principal.Pr
 	if spec.Generation == 0 {
 		spec.Generation = 1
 	}
-	spec = cloneWorkflowDeploymentSpec(spec)
+	spec = cloneWorkflowDefinitionSpec(spec)
 	value := &workflowmanager.ManagedDeployment{
 		ProviderName: defaultWorkflowProviderName(req.ProviderName),
 		Deployment: &coreworkflow.Deployment{
@@ -1924,7 +1912,7 @@ func (m *stubWorkflowManager) ScheduleIdempotencyKeys() []string {
 	return slices.Clone(m.scheduleKeys)
 }
 
-func (m *stubWorkflowManager) DeploymentIdempotencyKeys() []string {
+func (m *stubWorkflowManager) DefinitionIdempotencyKeys() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return slices.Clone(m.deploymentKeys)
@@ -2260,7 +2248,7 @@ func cloneManagedDeployment(value *workflowmanager.ManagedDeployment) *workflowm
 	out := *value
 	if value.Deployment != nil {
 		deployment := *value.Deployment
-		deployment.Spec = cloneWorkflowDeploymentSpec(value.Deployment.Spec)
+		deployment.Spec = cloneWorkflowDefinitionSpec(value.Deployment.Spec)
 		if value.Deployment.Binding != nil {
 			binding := *value.Deployment.Binding
 			deployment.Binding = &binding
@@ -2279,7 +2267,7 @@ func cloneManagedDeployment(value *workflowmanager.ManagedDeployment) *workflowm
 	return &out
 }
 
-func cloneWorkflowDeploymentSpec(value coreworkflow.DeploymentSpec) coreworkflow.DeploymentSpec {
+func cloneWorkflowDefinitionSpec(value coreworkflow.DeploymentSpec) coreworkflow.DeploymentSpec {
 	out := value
 	out.Target = cloneWorkflowTarget(value.Target)
 	out.Permissions = slices.Clone(value.Permissions)
@@ -5027,8 +5015,8 @@ func TestPluginWorkflowManagerCapabilitiesRestrictHostMethods(t *testing.T) {
 	if err := json.Unmarshal([]byte(createResult.Body), &createBody); err != nil {
 		t.Fatalf("json.Unmarshal(create): %v", err)
 	}
-	if !strings.Contains(createBody.Error, "PermissionDenied") || !strings.Contains(createBody.Error, workflowgrants.OperationDeploymentsCreate) {
-		t.Fatalf("create workflow schedule error = %q, want permission denied for %s", createBody.Error, workflowgrants.OperationDeploymentsCreate)
+	if !strings.Contains(createBody.Error, "PermissionDenied") || !strings.Contains(createBody.Error, workflowgrants.OperationDefinitionsCreate) {
+		t.Fatalf("create workflow schedule error = %q, want permission denied for %s", createBody.Error, workflowgrants.OperationDefinitionsCreate)
 	}
 	if got := manager.ScheduleCount(); got != 0 {
 		t.Fatalf("schedule count = %d, want 0 denied calls to skip manager", got)
@@ -8233,7 +8221,7 @@ func TestPluginRuntimePublicWorkflowManagerRelayRoundTripsThroughHostedPlugin(t 
 
 	var body struct {
 		ProviderName string `json:"provider_name"`
-		DeploymentID string `json:"deployment_id"`
+		DefinitionID string `json:"definition_id"`
 		Cron         string `json:"cron"`
 		Operation    string `json:"operation"`
 	}
@@ -8243,7 +8231,7 @@ func TestPluginRuntimePublicWorkflowManagerRelayRoundTripsThroughHostedPlugin(t 
 	if body.ProviderName != "managed" {
 		t.Fatalf("provider_name = %q, want %q", body.ProviderName, "managed")
 	}
-	if body.DeploymentID == "" {
+	if body.DefinitionID == "" {
 		t.Fatal("workflow_manager_roundtrip should return a deployment id")
 	}
 	if body.Cron != "*/5 * * * *" {
@@ -8253,24 +8241,24 @@ func TestPluginRuntimePublicWorkflowManagerRelayRoundTripsThroughHostedPlugin(t 
 		t.Fatalf("operation = %q, want %q", body.Operation, "sync")
 	}
 
-	deployments, err := manager.ListDeployments(context.Background(), nil)
+	definitions, err := manager.ListDeployments(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("manager.ListDeployments: %v", err)
 	}
-	if len(deployments) != 1 {
-		t.Fatalf("manager deployments len = %d, want 1", len(deployments))
+	if len(definitions) != 1 {
+		t.Fatalf("manager definitions len = %d, want 1", len(definitions))
 	}
-	if len(deployments[0].Deployment.Spec.Target.Steps) != 1 || deployments[0].Deployment.Spec.Target.Steps[0].Plugin == nil {
-		t.Fatalf("stored target steps = %#v, want one plugin step", deployments[0].Deployment.Spec.Target.Steps)
+	if len(definitions[0].Deployment.Spec.Target.Steps) != 1 || definitions[0].Deployment.Spec.Target.Steps[0].Plugin == nil {
+		t.Fatalf("stored target steps = %#v, want one plugin step", definitions[0].Deployment.Spec.Target.Steps)
 		return
 	}
-	if got := deployments[0].Deployment.Spec.Target.Steps[0].Plugin.Operation; got != "sync" {
+	if got := definitions[0].Deployment.Spec.Target.Steps[0].Plugin.Operation; got != "sync" {
 		t.Fatalf("stored target operation = %q, want %q", got, "sync")
 	}
 	if got := manager.Subjects(); !slices.Equal(got, []string{"user:user-123", "user:user-123"}) {
 		t.Fatalf("manager subjects = %v, want two user:user-123 entries", got)
 	}
-	if got := manager.DeploymentIdempotencyKeys(); !slices.Equal(got, []string{"workflow-manager-roundtrip"}) {
+	if got := manager.DefinitionIdempotencyKeys(); !slices.Equal(got, []string{"workflow-manager-roundtrip"}) {
 		t.Fatalf("manager deployment idempotency keys = %v, want [workflow-manager-roundtrip]", got)
 	}
 

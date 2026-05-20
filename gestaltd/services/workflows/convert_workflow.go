@@ -527,26 +527,26 @@ func workflowExecutionReferenceToProto(ref *coreworkflow.ExecutionReference) (*p
 		return nil, err
 	}
 	return &proto.WorkflowExecutionReference{
-		Id:                  ref.ID,
-		ProviderName:        ref.ProviderName,
-		Target:              target,
-		CallerPluginName:    ref.CallerPluginName,
-		SourceDefinitionId:  ref.SourceDefinitionID,
-		SubjectId:           ref.SubjectID,
-		SubjectKind:         ref.SubjectKind,
-		DisplayName:         ref.DisplayName,
-		AuthSource:          ref.AuthSource,
-		CredentialSubjectId: ref.CredentialSubjectID,
-		RunAs:               workflowRunAsSubjectToProto(ref.RunAs),
-		Permissions:         workflowAccessPermissionsToProto(ref.Permissions),
-		CreatedAt:           timeToProto(ref.CreatedAt),
-		RevokedAt:           timeToProto(ref.RevokedAt),
-		TargetDigest:        ref.TargetDigest,
-		ProviderPlanDigest:  ref.ProviderPlanDigest,
-		PermissionsDigest:   ref.PermissionsDigest,
-		SemanticsVersion:    ref.SemanticsVersion,
-		Generation:          ref.Generation,
-		Seal:                ref.Seal,
+		Id:                         ref.ID,
+		ProviderName:               ref.ProviderName,
+		Target:                     target,
+		CallerPluginName:           ref.CallerPluginName,
+		SourceDefinitionId:         ref.SourceDefinitionID,
+		SourceDefinitionGeneration: ref.SourceDefinitionGeneration,
+		SubjectId:                  ref.SubjectID,
+		SubjectKind:                ref.SubjectKind,
+		DisplayName:                ref.DisplayName,
+		AuthSource:                 ref.AuthSource,
+		CredentialSubjectId:        ref.CredentialSubjectID,
+		RunAs:                      workflowRunAsSubjectToProto(ref.RunAs),
+		Permissions:                workflowAccessPermissionsToProto(ref.Permissions),
+		CreatedAt:                  timeToProto(ref.CreatedAt),
+		RevokedAt:                  timeToProto(ref.RevokedAt),
+		TargetDigest:               ref.TargetDigest,
+		ActionTableDigest:          ref.ActionTableDigest,
+		PermissionsDigest:          ref.PermissionsDigest,
+		SemanticsVersion:           ref.SemanticsVersion,
+		Generation:                 ref.Generation,
 	}, nil
 }
 
@@ -555,94 +555,28 @@ func workflowExecutionReferenceFromProto(ref *proto.WorkflowExecutionReference) 
 		return nil
 	}
 	return &coreworkflow.ExecutionReference{
-		ID:                  ref.GetId(),
-		ProviderName:        ref.GetProviderName(),
-		Target:              workflowTargetFromProto(ref.GetTarget()),
-		CallerPluginName:    ref.GetCallerPluginName(),
-		SourceDefinitionID:  ref.GetSourceDefinitionId(),
-		SubjectID:           ref.GetSubjectId(),
-		SubjectKind:         ref.GetSubjectKind(),
-		DisplayName:         ref.GetDisplayName(),
-		AuthSource:          ref.GetAuthSource(),
-		CredentialSubjectID: ref.GetCredentialSubjectId(),
-		RunAs:               workflowRunAsSubjectFromProto(ref.GetRunAs()),
-		Permissions:         workflowAccessPermissionsFromProto(ref.GetPermissions()),
-		CreatedAt:           timeFromProto(ref.GetCreatedAt()),
-		RevokedAt:           timeFromProto(ref.GetRevokedAt()),
-		TargetDigest:        ref.GetTargetDigest(),
-		ProviderPlanDigest:  ref.GetProviderPlanDigest(),
-		PermissionsDigest:   ref.GetPermissionsDigest(),
-		SemanticsVersion:    ref.GetSemanticsVersion(),
-		Generation:          ref.GetGeneration(),
-		Seal:                ref.GetSeal(),
+		ID:                         ref.GetId(),
+		ProviderName:               ref.GetProviderName(),
+		Target:                     workflowTargetFromProto(ref.GetTarget()),
+		CallerPluginName:           ref.GetCallerPluginName(),
+		SourceDefinitionID:         ref.GetSourceDefinitionId(),
+		SourceDefinitionGeneration: ref.GetSourceDefinitionGeneration(),
+		SubjectID:                  ref.GetSubjectId(),
+		SubjectKind:                ref.GetSubjectKind(),
+		DisplayName:                ref.GetDisplayName(),
+		AuthSource:                 ref.GetAuthSource(),
+		CredentialSubjectID:        ref.GetCredentialSubjectId(),
+		RunAs:                      workflowRunAsSubjectFromProto(ref.GetRunAs()),
+		Permissions:                workflowAccessPermissionsFromProto(ref.GetPermissions()),
+		CreatedAt:                  timeFromProto(ref.GetCreatedAt()),
+		RevokedAt:                  timeFromProto(ref.GetRevokedAt()),
+		TargetDigest:               ref.GetTargetDigest(),
+		ActionTableDigest:          ref.GetActionTableDigest(),
+		PermissionsDigest:          ref.GetPermissionsDigest(),
+		SemanticsVersion:           ref.GetSemanticsVersion(),
+		Generation:                 ref.GetGeneration(),
 	}
 }
-
-func workflowUnsupportedFeaturesFromProto(values []*proto.WorkflowUnsupportedFeature) []coreworkflow.UnsupportedFeature {
-	if len(values) == 0 {
-		return nil
-	}
-	out := make([]coreworkflow.UnsupportedFeature, 0, len(values))
-	for _, value := range values {
-		out = append(out, coreworkflow.UnsupportedFeature{Feature: value.GetFeature(), Reason: value.GetReason()})
-	}
-	return out
-}
-
-func workflowUnsupportedFeaturesToProto(values []coreworkflow.UnsupportedFeature) []*proto.WorkflowUnsupportedFeature {
-	if len(values) == 0 {
-		return nil
-	}
-	out := make([]*proto.WorkflowUnsupportedFeature, 0, len(values))
-	for _, value := range values {
-		out = append(out, &proto.WorkflowUnsupportedFeature{Feature: value.Feature, Reason: value.Reason})
-	}
-	return out
-}
-
-func workflowPlanRequestToProto(req coreworkflow.PlanWorkflowRequest) (*proto.PlanWorkflowRequest, error) {
-	spec, err := workflowDeploymentSpecToProto(req.Spec)
-	if err != nil {
-		return nil, err
-	}
-	return &proto.PlanWorkflowRequest{
-		Spec:                          spec,
-		SpecDigest:                    req.SpecDigest,
-		TargetDigest:                  req.TargetDigest,
-		ActionTableDigest:             req.ActionTableDigest,
-		TargetCanonicalizationVersion: req.TargetCanonicalizationVersion,
-		WorkflowSemanticsVersion:      req.WorkflowSemanticsVersion,
-	}, nil
-}
-
-func workflowPlanResponseFromProto(resp *proto.PlanWorkflowResponse) *coreworkflow.CompileTargetResponse {
-	if resp == nil {
-		return nil
-	}
-	return &coreworkflow.CompileTargetResponse{
-		AcceptedSpecDigest:        strings.TrimSpace(resp.GetAcceptedSpecDigest()),
-		ProviderPlanID:            strings.TrimSpace(resp.GetProviderPlanId()),
-		ProviderPlanDigest:        strings.TrimSpace(resp.GetProviderPlanDigest()),
-		ProviderPlanFormatVersion: strings.TrimSpace(resp.GetProviderPlanFormatVersion()),
-		Unsupported:               workflowUnsupportedFeaturesFromProto(resp.GetUnsupported()),
-		SupportedFeatureFlags:     append([]string(nil), resp.GetSupportedFeatureFlags()...),
-	}
-}
-
-func workflowPlanResponseToProto(resp *coreworkflow.CompileTargetResponse) *proto.PlanWorkflowResponse {
-	if resp == nil {
-		return nil
-	}
-	return &proto.PlanWorkflowResponse{
-		AcceptedSpecDigest:        resp.AcceptedSpecDigest,
-		ProviderPlanId:            resp.ProviderPlanID,
-		ProviderPlanDigest:        resp.ProviderPlanDigest,
-		ProviderPlanFormatVersion: resp.ProviderPlanFormatVersion,
-		Unsupported:               workflowUnsupportedFeaturesToProto(resp.Unsupported),
-		SupportedFeatureFlags:     append([]string(nil), resp.SupportedFeatureFlags...),
-	}
-}
-
 func workflowEventToProto(event coreworkflow.Event) (*proto.WorkflowEvent, error) {
 	data, err := structpb.NewStruct(event.Data)
 	if err != nil {
@@ -702,8 +636,8 @@ func workflowEventMatchFromProto(match *proto.WorkflowEventMatch) coreworkflow.E
 
 func workflowRunTriggerToProto(trigger coreworkflow.RunTrigger) (*proto.WorkflowRunTrigger, error) {
 	out := &proto.WorkflowRunTrigger{
-		DeploymentId:         trigger.DeploymentID,
-		DeploymentGeneration: trigger.DeploymentGeneration,
+		DefinitionId:         trigger.DefinitionID,
+		DefinitionGeneration: trigger.DefinitionGeneration,
 		ActivationId:         trigger.ActivationID,
 	}
 	switch {
@@ -732,8 +666,8 @@ func workflowRunTriggerFromProto(trigger *proto.WorkflowRunTrigger) (coreworkflo
 		return coreworkflow.RunTrigger{}, nil
 	}
 	out := coreworkflow.RunTrigger{
-		DeploymentID:         trigger.GetDeploymentId(),
-		DeploymentGeneration: trigger.GetDeploymentGeneration(),
+		DefinitionID:         trigger.GetDefinitionId(),
+		DefinitionGeneration: trigger.GetDefinitionGeneration(),
 		ActivationID:         trigger.GetActivationId(),
 	}
 	switch typed := trigger.GetKind().(type) {
@@ -771,8 +705,8 @@ func workflowRunFromProto(run *proto.WorkflowRun) (*coreworkflow.Run, error) {
 	}
 	return &coreworkflow.Run{
 		ID:                     run.GetId(),
-		DeploymentID:           run.GetDeploymentId(),
-		DeploymentGeneration:   run.GetDeploymentGeneration(),
+		DefinitionID:           run.GetDefinitionId(),
+		DefinitionGeneration:   run.GetDefinitionGeneration(),
 		Status:                 status,
 		WorkflowKey:            run.GetWorkflowKey(),
 		Trigger:                trigger,
@@ -787,7 +721,6 @@ func workflowRunFromProto(run *proto.WorkflowRun) (*coreworkflow.Run, error) {
 		TargetDigest:           run.GetTargetDigest(),
 		SpecDigest:             run.GetSpecDigest(),
 		ActionTableDigest:      run.GetActionTableDigest(),
-		PlanDigest:             run.GetProviderPlanDigest(),
 		Steps:                  workflowStepStatesFromProto(run.GetSteps()),
 		Error:                  workflowRunErrorFromProto(run.GetError()),
 	}, nil
@@ -807,8 +740,8 @@ func workflowRunToProto(run *coreworkflow.Run) (*proto.WorkflowRun, error) {
 	}
 	return &proto.WorkflowRun{
 		Id:                     run.ID,
-		DeploymentId:           run.DeploymentID,
-		DeploymentGeneration:   run.DeploymentGeneration,
+		DefinitionId:           run.DefinitionID,
+		DefinitionGeneration:   run.DefinitionGeneration,
 		WorkflowKey:            run.WorkflowKey,
 		Status:                 workflowRunStatusToProto(run.Status),
 		Trigger:                trigger,
@@ -823,7 +756,6 @@ func workflowRunToProto(run *coreworkflow.Run) (*proto.WorkflowRun, error) {
 		TargetDigest:           run.TargetDigest,
 		SpecDigest:             run.SpecDigest,
 		ActionTableDigest:      run.ActionTableDigest,
-		ProviderPlanDigest:     run.PlanDigest,
 		Steps:                  workflowStepStatesToProto(run.Steps),
 		Error:                  workflowRunErrorToProto(run.Error),
 	}, nil
@@ -1038,7 +970,7 @@ func workflowEventDeliveryResultsFromProto(values []*proto.WorkflowEventDelivery
 			return nil, err
 		}
 		out = append(out, coreworkflow.EventDeliveryResult{
-			DeploymentID: value.GetDeploymentId(),
+			DefinitionID: value.GetDefinitionId(),
 			ActivationID: value.GetActivationId(),
 			Run:          run,
 			Signal:       workflowSignalFromProto(value.GetSignal()),
@@ -1064,7 +996,7 @@ func workflowEventDeliveryResultsToProto(values []coreworkflow.EventDeliveryResu
 			return nil, err
 		}
 		out = append(out, &proto.WorkflowEventDeliveryResult{
-			DeploymentId: value.DeploymentID,
+			DefinitionId: value.DefinitionID,
 			ActivationId: value.ActivationID,
 			Run:          run,
 			Signal:       signal,
@@ -1147,15 +1079,13 @@ func workflowHostActionSelectorFromProto(selector *proto.WorkflowHostActionSelec
 	return coreworkflow.HostActionSelector{
 		ExecutionRef:           selector.GetExecutionRef(),
 		ExecutionRefGeneration: selector.GetExecutionRefGeneration(),
-		ExecutionRefSeal:       selector.GetExecutionRefSeal(),
 		RunID:                  selector.GetRunId(),
+		DefinitionID:           selector.GetDefinitionId(),
+		DefinitionGeneration:   selector.GetDefinitionGeneration(),
 		StepID:                 selector.GetStepId(),
 		ActionID:               selector.GetActionId(),
 		AttemptNumber:          int(selector.GetAttemptNumber()),
 		IdempotencyKey:         selector.GetIdempotencyKey(),
-		TargetDigest:           selector.GetTargetDigest(),
-		ActionTableDigest:      selector.GetActionTableDigest(),
-		ProviderPlanDigest:     selector.GetProviderPlanDigest(),
 	}
 }
 
@@ -1199,63 +1129,59 @@ func workflowHostActionResponseToProto(resp *coreworkflow.HostActionResponse) *p
 	}
 }
 
-func workflowPlanBindingToProto(binding *coreworkflow.PlanBinding) *proto.WorkflowDeploymentBinding {
+func workflowDefinitionBindingToProto(binding *coreworkflow.DefinitionBinding) *proto.WorkflowDefinitionBinding {
 	if binding == nil {
 		return nil
 	}
-	return &proto.WorkflowDeploymentBinding{
+	return &proto.WorkflowDefinitionBinding{
 		Id:                       binding.ID,
 		ExecutionRef:             binding.ExecutionRef,
 		ExecutionRefGeneration:   binding.ExecutionRefGeneration,
-		ExecutionRefSeal:         binding.ExecutionRefSeal,
-		DeploymentId:             binding.DeploymentID,
-		DeploymentGeneration:     binding.DeploymentGeneration,
+		DefinitionId:             binding.DefinitionID,
+		DefinitionGeneration:     binding.DefinitionGeneration,
 		SpecDigest:               binding.SpecDigest,
 		TargetDigest:             binding.TargetDigest,
 		ActionTableDigest:        binding.ActionTableDigest,
-		ProviderPlanId:           binding.ProviderPlanID,
-		ProviderPlanDigest:       binding.ProviderPlanDigest,
-		WorkflowSemanticsVersion: binding.SemanticsVersion,
+		PermissionsDigest:        binding.PermissionsDigest,
+		WorkflowSemanticsVersion: binding.WorkflowSemanticsVersion,
 		RequestId:                binding.RequestID,
 	}
 }
 
-func workflowPlanBindingFromProto(binding *proto.WorkflowDeploymentBinding) *coreworkflow.PlanBinding {
+func workflowDefinitionBindingFromProto(binding *proto.WorkflowDefinitionBinding) *coreworkflow.DefinitionBinding {
 	if binding == nil {
 		return nil
 	}
-	return &coreworkflow.PlanBinding{
-		ID:                     binding.GetId(),
-		ExecutionRef:           binding.GetExecutionRef(),
-		ExecutionRefGeneration: binding.GetExecutionRefGeneration(),
-		ExecutionRefSeal:       binding.GetExecutionRefSeal(),
-		DeploymentID:           binding.GetDeploymentId(),
-		DeploymentGeneration:   binding.GetDeploymentGeneration(),
-		SpecDigest:             binding.GetSpecDigest(),
-		TargetDigest:           binding.GetTargetDigest(),
-		ActionTableDigest:      binding.GetActionTableDigest(),
-		ProviderPlanID:         binding.GetProviderPlanId(),
-		ProviderPlanDigest:     binding.GetProviderPlanDigest(),
-		SemanticsVersion:       binding.GetWorkflowSemanticsVersion(),
-		RequestID:              binding.GetRequestId(),
+	return &coreworkflow.DefinitionBinding{
+		ID:                       binding.GetId(),
+		ExecutionRef:             binding.GetExecutionRef(),
+		ExecutionRefGeneration:   binding.GetExecutionRefGeneration(),
+		DefinitionID:             binding.GetDefinitionId(),
+		DefinitionGeneration:     binding.GetDefinitionGeneration(),
+		SpecDigest:               binding.GetSpecDigest(),
+		TargetDigest:             binding.GetTargetDigest(),
+		ActionTableDigest:        binding.GetActionTableDigest(),
+		PermissionsDigest:        binding.GetPermissionsDigest(),
+		WorkflowSemanticsVersion: binding.GetWorkflowSemanticsVersion(),
+		RequestID:                binding.GetRequestId(),
 	}
 }
 
-func workflowDeploymentBindingToProto(binding *coreworkflow.DeploymentBinding) *proto.WorkflowDeploymentBinding {
-	return workflowPlanBindingToProto(binding)
+func workflowDeploymentBindingToProto(binding *coreworkflow.DeploymentBinding) *proto.WorkflowDefinitionBinding {
+	return workflowDefinitionBindingToProto(binding)
 }
 
-func workflowDeploymentBindingFromProto(binding *proto.WorkflowDeploymentBinding) *coreworkflow.DeploymentBinding {
-	plan := workflowPlanBindingFromProto(binding)
+func workflowDeploymentBindingFromProto(binding *proto.WorkflowDefinitionBinding) *coreworkflow.DeploymentBinding {
+	plan := workflowDefinitionBindingFromProto(binding)
 	return plan
 }
 
-func workflowDeploymentSpecToProto(spec coreworkflow.DeploymentSpec) (*proto.WorkflowDeploymentSpec, error) {
+func workflowDeploymentSpecToProto(spec coreworkflow.DeploymentSpec) (*proto.WorkflowDefinitionSpec, error) {
 	target, err := workflowTargetToProto(spec.Target)
 	if err != nil {
 		return nil, err
 	}
-	return &proto.WorkflowDeploymentSpec{
+	return &proto.WorkflowDefinitionSpec{
 		Id:                       spec.ID,
 		Generation:               spec.Generation,
 		Target:                   target,
@@ -1268,7 +1194,7 @@ func workflowDeploymentSpecToProto(spec coreworkflow.DeploymentSpec) (*proto.Wor
 	}, nil
 }
 
-func workflowDeploymentSpecFromProto(spec *proto.WorkflowDeploymentSpec) coreworkflow.DeploymentSpec {
+func workflowDeploymentSpecFromProto(spec *proto.WorkflowDefinitionSpec) coreworkflow.DeploymentSpec {
 	if spec == nil {
 		return coreworkflow.DeploymentSpec{}
 	}
@@ -1285,41 +1211,41 @@ func workflowDeploymentSpecFromProto(spec *proto.WorkflowDeploymentSpec) corewor
 	}
 }
 
-func workflowDeploymentStatusToProto(status coreworkflow.DeploymentStatus) proto.WorkflowDeploymentStatus {
+func workflowDeploymentStatusToProto(status coreworkflow.DeploymentStatus) proto.WorkflowDefinitionStatus {
 	switch status {
 	case coreworkflow.DeploymentStatusPending:
-		return proto.WorkflowDeploymentStatus_WORKFLOW_DEPLOYMENT_STATUS_PENDING
+		return proto.WorkflowDefinitionStatus_WORKFLOW_DEFINITION_STATUS_PENDING
 	case coreworkflow.DeploymentStatusActive:
-		return proto.WorkflowDeploymentStatus_WORKFLOW_DEPLOYMENT_STATUS_ACTIVE
+		return proto.WorkflowDefinitionStatus_WORKFLOW_DEFINITION_STATUS_ACTIVE
 	case coreworkflow.DeploymentStatusPaused:
-		return proto.WorkflowDeploymentStatus_WORKFLOW_DEPLOYMENT_STATUS_PAUSED
+		return proto.WorkflowDefinitionStatus_WORKFLOW_DEFINITION_STATUS_PAUSED
 	case coreworkflow.DeploymentStatusDeleted:
-		return proto.WorkflowDeploymentStatus_WORKFLOW_DEPLOYMENT_STATUS_DELETED
+		return proto.WorkflowDefinitionStatus_WORKFLOW_DEFINITION_STATUS_DELETED
 	case coreworkflow.DeploymentStatusFailed:
-		return proto.WorkflowDeploymentStatus_WORKFLOW_DEPLOYMENT_STATUS_FAILED
+		return proto.WorkflowDefinitionStatus_WORKFLOW_DEFINITION_STATUS_FAILED
 	default:
-		return proto.WorkflowDeploymentStatus_WORKFLOW_DEPLOYMENT_STATUS_UNSPECIFIED
+		return proto.WorkflowDefinitionStatus_WORKFLOW_DEFINITION_STATUS_UNSPECIFIED
 	}
 }
 
-func workflowDeploymentStatusFromProto(status proto.WorkflowDeploymentStatus) coreworkflow.DeploymentStatus {
+func workflowDeploymentStatusFromProto(status proto.WorkflowDefinitionStatus) coreworkflow.DeploymentStatus {
 	switch status {
-	case proto.WorkflowDeploymentStatus_WORKFLOW_DEPLOYMENT_STATUS_PENDING:
+	case proto.WorkflowDefinitionStatus_WORKFLOW_DEFINITION_STATUS_PENDING:
 		return coreworkflow.DeploymentStatusPending
-	case proto.WorkflowDeploymentStatus_WORKFLOW_DEPLOYMENT_STATUS_ACTIVE:
+	case proto.WorkflowDefinitionStatus_WORKFLOW_DEFINITION_STATUS_ACTIVE:
 		return coreworkflow.DeploymentStatusActive
-	case proto.WorkflowDeploymentStatus_WORKFLOW_DEPLOYMENT_STATUS_PAUSED:
+	case proto.WorkflowDefinitionStatus_WORKFLOW_DEFINITION_STATUS_PAUSED:
 		return coreworkflow.DeploymentStatusPaused
-	case proto.WorkflowDeploymentStatus_WORKFLOW_DEPLOYMENT_STATUS_DELETED:
+	case proto.WorkflowDefinitionStatus_WORKFLOW_DEFINITION_STATUS_DELETED:
 		return coreworkflow.DeploymentStatusDeleted
-	case proto.WorkflowDeploymentStatus_WORKFLOW_DEPLOYMENT_STATUS_FAILED:
+	case proto.WorkflowDefinitionStatus_WORKFLOW_DEFINITION_STATUS_FAILED:
 		return coreworkflow.DeploymentStatusFailed
 	default:
 		return ""
 	}
 }
 
-func workflowDeploymentToProto(deployment *coreworkflow.Deployment) (*proto.WorkflowDeployment, error) {
+func workflowDeploymentToProto(deployment *coreworkflow.Deployment) (*proto.WorkflowDefinition, error) {
 	if deployment == nil {
 		return nil, nil
 	}
@@ -1327,7 +1253,7 @@ func workflowDeploymentToProto(deployment *coreworkflow.Deployment) (*proto.Work
 	if err != nil {
 		return nil, err
 	}
-	return &proto.WorkflowDeployment{
+	return &proto.WorkflowDefinition{
 		Spec:               spec,
 		Status:             workflowDeploymentStatusToProto(deployment.Status),
 		CreatedAt:          timeToProto(deployment.CreatedAt),
@@ -1343,7 +1269,7 @@ func workflowDeploymentToProto(deployment *coreworkflow.Deployment) (*proto.Work
 	}, nil
 }
 
-func workflowDeploymentFromProto(deployment *proto.WorkflowDeployment) (*coreworkflow.Deployment, error) {
+func workflowDeploymentFromProto(deployment *proto.WorkflowDefinition) (*coreworkflow.Deployment, error) {
 	if deployment == nil {
 		return nil, nil
 	}
@@ -1457,12 +1383,12 @@ func workflowActivationModeFromProto(mode proto.WorkflowActivationMode) corework
 	}
 }
 
-func managedWorkflowDeploymentToProto(providerName string, deployment *coreworkflow.Deployment) (*proto.ManagedWorkflowDeployment, error) {
+func managedWorkflowDefinitionToProto(providerName string, deployment *coreworkflow.Deployment) (*proto.ManagedWorkflowDefinition, error) {
 	pb, err := workflowDeploymentToProto(deployment)
 	if err != nil {
 		return nil, err
 	}
-	return &proto.ManagedWorkflowDeployment{ProviderName: providerName, Deployment: pb}, nil
+	return &proto.ManagedWorkflowDefinition{ProviderName: providerName, Definition: pb}, nil
 }
 
 func managedWorkflowRunToProto(managed *workflowmanager.ManagedRun) (*proto.ManagedWorkflowRun, error) {

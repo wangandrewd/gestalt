@@ -20,7 +20,7 @@ func TestRemoteWorkflowUsesDeploymentProviderRPCs(t *testing.T) {
 	client := &recordingWorkflowProviderClient{}
 	provider := &remoteWorkflow{client: client, name: "temporal"}
 
-	plan, err := provider.PlanWorkflow(context.Background(), coreworkflow.PlanWorkflowRequest{
+	definition, err := provider.ApplyWorkflowDefinition(context.Background(), coreworkflow.ApplyDeploymentRequest{
 		Spec: coreworkflow.DeploymentSpec{
 			ID: "deploy-1",
 			Target: coreworkflow.Target{Steps: []coreworkflow.Step{{
@@ -32,23 +32,31 @@ func TestRemoteWorkflowUsesDeploymentProviderRPCs(t *testing.T) {
 				},
 			}}},
 		},
-		SpecDigest:        "sha256:spec",
-		TargetDigest:      "sha256:target",
-		ActionTableDigest: "sha256:actions",
+		Binding: &coreworkflow.DeploymentBinding{
+			ExecutionRef:             "exec-1",
+			ExecutionRefGeneration:   1,
+			DefinitionID:             "deploy-1",
+			DefinitionGeneration:     1,
+			SpecDigest:               "sha256:spec",
+			TargetDigest:             "sha256:target",
+			ActionTableDigest:        "sha256:actions",
+			PermissionsDigest:        "sha256:permissions",
+			WorkflowSemanticsVersion: "workflow_steps_v1",
+		},
 	})
 	if err != nil {
-		t.Fatalf("PlanWorkflow: %v", err)
+		t.Fatalf("ApplyWorkflowDefinition: %v", err)
 	}
-	if plan.ProviderPlanDigest != "sha256:plan" {
-		t.Fatalf("provider plan digest = %q", plan.ProviderPlanDigest)
+	if definition.TargetDigest != "sha256:target" {
+		t.Fatalf("target digest = %q", definition.TargetDigest)
 	}
-	if client.planReq == nil || client.planReq.GetSpec().GetTarget().GetSteps()[0].GetPlugin().GetName() != "slack" {
-		t.Fatalf("plan request = %#v", client.planReq)
+	if client.applyReq == nil || client.applyReq.GetSpec().GetTarget().GetSteps()[0].GetPlugin().GetName() != "slack" {
+		t.Fatalf("apply request = %#v", client.applyReq)
 	}
 
 	run, err := provider.StartRun(context.Background(), coreworkflow.StartRunRequest{
-		DeploymentID:         "deploy-1",
-		DeploymentGeneration: 2,
+		DefinitionID:         "deploy-1",
+		DefinitionGeneration: 2,
 		ActivationID:         "manual",
 		WorkflowKey:          "customer-1",
 		Input:                map[string]any{"message": "hello"},
@@ -57,10 +65,10 @@ func TestRemoteWorkflowUsesDeploymentProviderRPCs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartRun: %v", err)
 	}
-	if run.ID != "run-1" || run.DeploymentID != "deploy-1" {
+	if run.ID != "run-1" || run.DefinitionID != "deploy-1" {
 		t.Fatalf("run = %#v", run)
 	}
-	if client.startReq == nil || client.startReq.GetDeploymentId() != "deploy-1" || client.startReq.GetInput().AsMap()["message"] != "hello" {
+	if client.startReq == nil || client.startReq.GetDefinitionId() != "deploy-1" || client.startReq.GetInput().AsMap()["message"] != "hello" {
 		t.Fatalf("start request = %#v", client.startReq)
 	}
 }
@@ -140,7 +148,7 @@ func TestHostServerInvokeWorkflowActionReturnsActionResult(t *testing.T) {
 		t.Fatalf("NewStruct: %v", err)
 	}
 	server := NewHostServerWithActions("temporal", nil, func(_ context.Context, req coreworkflow.InvokeActionRequest) (*coreworkflow.HostActionResponse, error) {
-		if req.ProviderName != "temporal" || req.Selector.RunID != "run-1" {
+		if req.ProviderName != "temporal" || req.Selector.DefinitionID != "deploy-1" {
 			t.Fatalf("invoke request = %#v", req)
 		}
 		return &coreworkflow.HostActionResponse{
@@ -153,9 +161,10 @@ func TestHostServerInvokeWorkflowActionReturnsActionResult(t *testing.T) {
 
 	resp, err := server.InvokeWorkflowAction(context.Background(), &proto.InvokeWorkflowActionRequest{
 		Selector: &proto.WorkflowHostActionSelector{
-			RunId:    "run-1",
-			StepId:   "notify",
-			ActionId: "step/notify/plugin",
+			DefinitionId: "deploy-1",
+			RunId:        "run-1",
+			StepId:       "notify",
+			ActionId:     "step/notify/plugin",
 		},
 		Action: &proto.InvokeWorkflowActionRequest_Plugin{
 			Plugin: &proto.WorkflowPluginActionPayload{Input: input},
@@ -170,7 +179,7 @@ func TestHostServerInvokeWorkflowActionReturnsActionResult(t *testing.T) {
 }
 
 type recordingWorkflowProviderClient struct {
-	planReq              *proto.PlanWorkflowRequest
+	applyReq             *proto.ApplyWorkflowDefinitionRequest
 	startReq             *proto.StartWorkflowRunRequest
 	deliverReq           *proto.DeliverWorkflowEventRequest
 	putExecutionRefReq   *proto.PutWorkflowExecutionReferenceRequest
@@ -178,37 +187,35 @@ type recordingWorkflowProviderClient struct {
 	listExecutionRefsReq *proto.ListWorkflowExecutionReferencesRequest
 }
 
-func (c *recordingWorkflowProviderClient) PlanWorkflow(_ context.Context, req *proto.PlanWorkflowRequest, _ ...grpc.CallOption) (*proto.PlanWorkflowResponse, error) {
-	c.planReq = req
-	return &proto.PlanWorkflowResponse{
-		AcceptedSpecDigest:    req.GetSpecDigest(),
-		ProviderPlanId:        "plan-1",
-		ProviderPlanDigest:    "sha256:plan",
-		SupportedFeatureFlags: []string{"steps"},
+func (c *recordingWorkflowProviderClient) ApplyWorkflowDefinition(_ context.Context, req *proto.ApplyWorkflowDefinitionRequest, _ ...grpc.CallOption) (*proto.WorkflowDefinition, error) {
+	c.applyReq = req
+	return &proto.WorkflowDefinition{
+		Spec:              req.GetSpec(),
+		Status:            proto.WorkflowDefinitionStatus_WORKFLOW_DEFINITION_STATUS_ACTIVE,
+		SpecDigest:        req.GetBinding().GetSpecDigest(),
+		TargetDigest:      req.GetBinding().GetTargetDigest(),
+		ActionTableDigest: req.GetBinding().GetActionTableDigest(),
+		Binding:           req.GetBinding(),
 	}, nil
 }
 
-func (c *recordingWorkflowProviderClient) ApplyWorkflowDeployment(context.Context, *proto.ApplyWorkflowDeploymentRequest, ...grpc.CallOption) (*proto.WorkflowDeployment, error) {
+func (c *recordingWorkflowProviderClient) GetWorkflowDefinition(context.Context, *proto.GetWorkflowDefinitionRequest, ...grpc.CallOption) (*proto.WorkflowDefinition, error) {
 	return nil, unimplementedTestRPC()
 }
 
-func (c *recordingWorkflowProviderClient) GetWorkflowDeployment(context.Context, *proto.GetWorkflowDeploymentRequest, ...grpc.CallOption) (*proto.WorkflowDeployment, error) {
+func (c *recordingWorkflowProviderClient) ListWorkflowDefinitions(context.Context, *proto.ListWorkflowDefinitionsRequest, ...grpc.CallOption) (*proto.ListWorkflowDefinitionsResponse, error) {
 	return nil, unimplementedTestRPC()
 }
 
-func (c *recordingWorkflowProviderClient) ListWorkflowDeployments(context.Context, *proto.ListWorkflowDeploymentsRequest, ...grpc.CallOption) (*proto.ListWorkflowDeploymentsResponse, error) {
+func (c *recordingWorkflowProviderClient) DeleteWorkflowDefinition(context.Context, *proto.DeleteWorkflowDefinitionRequest, ...grpc.CallOption) (*emptypb.Empty, error) {
 	return nil, unimplementedTestRPC()
 }
 
-func (c *recordingWorkflowProviderClient) DeleteWorkflowDeployment(context.Context, *proto.DeleteWorkflowDeploymentRequest, ...grpc.CallOption) (*emptypb.Empty, error) {
+func (c *recordingWorkflowProviderClient) SetWorkflowDefinitionPaused(context.Context, *proto.SetWorkflowDefinitionPausedRequest, ...grpc.CallOption) (*proto.WorkflowDefinition, error) {
 	return nil, unimplementedTestRPC()
 }
 
-func (c *recordingWorkflowProviderClient) SetWorkflowDeploymentPaused(context.Context, *proto.SetWorkflowDeploymentPausedRequest, ...grpc.CallOption) (*proto.WorkflowDeployment, error) {
-	return nil, unimplementedTestRPC()
-}
-
-func (c *recordingWorkflowProviderClient) SetWorkflowActivationPaused(context.Context, *proto.SetWorkflowActivationPausedRequest, ...grpc.CallOption) (*proto.WorkflowDeployment, error) {
+func (c *recordingWorkflowProviderClient) SetWorkflowActivationPaused(context.Context, *proto.SetWorkflowActivationPausedRequest, ...grpc.CallOption) (*proto.WorkflowDefinition, error) {
 	return nil, unimplementedTestRPC()
 }
 
@@ -216,8 +223,8 @@ func (c *recordingWorkflowProviderClient) StartWorkflowRun(_ context.Context, re
 	c.startReq = req
 	return &proto.WorkflowRun{
 		Id:                   "run-1",
-		DeploymentId:         req.GetDeploymentId(),
-		DeploymentGeneration: req.GetDeploymentGeneration(),
+		DefinitionId:         req.GetDefinitionId(),
+		DefinitionGeneration: req.GetDefinitionGeneration(),
 		WorkflowKey:          req.GetWorkflowKey(),
 		Status:               proto.WorkflowRunStatus_WORKFLOW_RUN_STATUS_RUNNING,
 		Input:                req.GetInput(),

@@ -3236,7 +3236,7 @@ pub struct WorkflowStepWhen {
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct WorkflowValue {
-    #[prost(oneof = "workflow_value::Kind", tags = "1, 2, 3, 4, 5, 6, 9, 10, 11")]
+    #[prost(oneof = "workflow_value::Kind", tags = "1, 2, 3, 4, 5, 6, 9")]
     pub kind: ::core::option::Option<workflow_value::Kind>,
 }
 /// Nested message and enum types in `WorkflowValue`.
@@ -3257,10 +3257,6 @@ pub mod workflow_value {
         SignalPayload(super::WorkflowPathSource),
         #[prost(message, tag = "9")]
         StepOutput(super::WorkflowStepOutputSource),
-        #[prost(message, tag = "10")]
-        Event(super::WorkflowPathSource),
-        #[prost(message, tag = "11")]
-        Schedule(super::WorkflowPathSource),
     }
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -3404,6 +3400,8 @@ pub struct WorkflowExecutionReference {
     pub caller_plugin_name: ::prost::alloc::string::String,
     #[prost(string, tag = "5")]
     pub source_definition_id: ::prost::alloc::string::String,
+    #[prost(int64, tag = "6")]
+    pub source_definition_generation: i64,
     #[prost(string, tag = "10")]
     pub subject_id: ::prost::alloc::string::String,
     #[prost(string, tag = "11")]
@@ -3425,15 +3423,13 @@ pub struct WorkflowExecutionReference {
     #[prost(string, tag = "30")]
     pub target_digest: ::prost::alloc::string::String,
     #[prost(string, tag = "31")]
-    pub provider_plan_digest: ::prost::alloc::string::String,
+    pub action_table_digest: ::prost::alloc::string::String,
     #[prost(string, tag = "32")]
     pub permissions_digest: ::prost::alloc::string::String,
     #[prost(string, tag = "33")]
     pub semantics_version: ::prost::alloc::string::String,
     #[prost(int64, tag = "34")]
     pub generation: i64,
-    #[prost(string, tag = "35")]
-    pub seal: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PutWorkflowExecutionReferenceRequest {
@@ -3456,7 +3452,7 @@ pub struct ListWorkflowExecutionReferencesResponse {
     pub execution_refs: ::prost::alloc::vec::Vec<WorkflowExecutionReference>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
-pub struct WorkflowDeploymentSpec {
+pub struct WorkflowDefinitionSpec {
     #[prost(string, tag = "1")]
     pub id: ::prost::alloc::string::String,
     #[prost(int64, tag = "2")]
@@ -3497,44 +3493,7 @@ pub struct WorkflowActionTable {
     pub digest: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct WorkflowUnsupportedFeature {
-    #[prost(string, tag = "1")]
-    pub feature: ::prost::alloc::string::String,
-    #[prost(string, tag = "2")]
-    pub reason: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct PlanWorkflowRequest {
-    #[prost(message, optional, tag = "1")]
-    pub spec: ::core::option::Option<WorkflowDeploymentSpec>,
-    #[prost(string, tag = "2")]
-    pub spec_digest: ::prost::alloc::string::String,
-    #[prost(string, tag = "3")]
-    pub target_digest: ::prost::alloc::string::String,
-    #[prost(string, tag = "4")]
-    pub action_table_digest: ::prost::alloc::string::String,
-    #[prost(string, tag = "5")]
-    pub target_canonicalization_version: ::prost::alloc::string::String,
-    #[prost(string, tag = "6")]
-    pub workflow_semantics_version: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct PlanWorkflowResponse {
-    #[prost(string, tag = "1")]
-    pub accepted_spec_digest: ::prost::alloc::string::String,
-    #[prost(string, tag = "2")]
-    pub provider_plan_id: ::prost::alloc::string::String,
-    #[prost(string, tag = "3")]
-    pub provider_plan_digest: ::prost::alloc::string::String,
-    #[prost(string, tag = "4")]
-    pub provider_plan_format_version: ::prost::alloc::string::String,
-    #[prost(message, repeated, tag = "5")]
-    pub unsupported: ::prost::alloc::vec::Vec<WorkflowUnsupportedFeature>,
-    #[prost(string, repeated, tag = "6")]
-    pub supported_feature_flags: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct WorkflowDeploymentBinding {
+pub struct WorkflowDefinitionBinding {
     #[prost(string, tag = "1")]
     pub id: ::prost::alloc::string::String,
     #[prost(string, tag = "2")]
@@ -3542,31 +3501,27 @@ pub struct WorkflowDeploymentBinding {
     #[prost(int64, tag = "3")]
     pub execution_ref_generation: i64,
     #[prost(string, tag = "4")]
-    pub execution_ref_seal: ::prost::alloc::string::String,
-    #[prost(string, tag = "5")]
-    pub deployment_id: ::prost::alloc::string::String,
-    #[prost(int64, tag = "6")]
-    pub deployment_generation: i64,
-    #[prost(string, tag = "7")]
+    pub definition_id: ::prost::alloc::string::String,
+    #[prost(int64, tag = "5")]
+    pub definition_generation: i64,
+    #[prost(string, tag = "6")]
     pub spec_digest: ::prost::alloc::string::String,
-    #[prost(string, tag = "8")]
+    #[prost(string, tag = "7")]
     pub target_digest: ::prost::alloc::string::String,
-    #[prost(string, tag = "9")]
+    #[prost(string, tag = "8")]
     pub action_table_digest: ::prost::alloc::string::String,
+    #[prost(string, tag = "9")]
+    pub permissions_digest: ::prost::alloc::string::String,
     #[prost(string, tag = "10")]
-    pub provider_plan_id: ::prost::alloc::string::String,
-    #[prost(string, tag = "11")]
-    pub provider_plan_digest: ::prost::alloc::string::String,
-    #[prost(string, tag = "12")]
     pub workflow_semantics_version: ::prost::alloc::string::String,
-    #[prost(string, tag = "13")]
+    #[prost(string, tag = "11")]
     pub request_id: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
-pub struct WorkflowDeployment {
+pub struct WorkflowDefinition {
     #[prost(message, optional, tag = "1")]
-    pub spec: ::core::option::Option<WorkflowDeploymentSpec>,
-    #[prost(enumeration = "WorkflowDeploymentStatus", tag = "2")]
+    pub spec: ::core::option::Option<WorkflowDefinitionSpec>,
+    #[prost(enumeration = "WorkflowDefinitionStatus", tag = "2")]
     pub status: i32,
     #[prost(message, optional, tag = "3")]
     pub created_at: ::core::option::Option<::prost_types::Timestamp>,
@@ -3585,30 +3540,26 @@ pub struct WorkflowDeployment {
     #[prost(string, tag = "10")]
     pub provider_plan_digest: ::prost::alloc::string::String,
     #[prost(message, optional, tag = "11")]
-    pub binding: ::core::option::Option<WorkflowDeploymentBinding>,
+    pub binding: ::core::option::Option<WorkflowDefinitionBinding>,
     #[prost(message, optional, tag = "12")]
     pub error: ::core::option::Option<WorkflowRunError>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
-pub struct ApplyWorkflowDeploymentRequest {
+pub struct ApplyWorkflowDefinitionRequest {
     #[prost(message, optional, tag = "1")]
-    pub spec: ::core::option::Option<WorkflowDeploymentSpec>,
+    pub spec: ::core::option::Option<WorkflowDefinitionSpec>,
     #[prost(message, optional, tag = "2")]
-    pub plan: ::core::option::Option<PlanWorkflowResponse>,
-    #[prost(message, optional, tag = "3")]
-    pub binding: ::core::option::Option<WorkflowDeploymentBinding>,
-    #[prost(string, tag = "4")]
+    pub binding: ::core::option::Option<WorkflowDefinitionBinding>,
+    #[prost(string, tag = "3")]
     pub request_id: ::prost::alloc::string::String,
-    #[prost(bool, tag = "5")]
-    pub validate_only: bool,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct GetWorkflowDeploymentRequest {
+pub struct GetWorkflowDefinitionRequest {
     #[prost(string, tag = "1")]
-    pub deployment_id: ::prost::alloc::string::String,
+    pub definition_id: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
-pub struct ListWorkflowDeploymentsRequest {
+pub struct ListWorkflowDefinitionsRequest {
     #[prost(int32, tag = "1")]
     pub page_size: i32,
     #[prost(string, tag = "2")]
@@ -3617,25 +3568,25 @@ pub struct ListWorkflowDeploymentsRequest {
     pub labels: ::prost::alloc::collections::BTreeMap<::prost::alloc::string::String, ::prost::alloc::string::String>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
-pub struct ListWorkflowDeploymentsResponse {
+pub struct ListWorkflowDefinitionsResponse {
     #[prost(message, repeated, tag = "1")]
-    pub deployments: ::prost::alloc::vec::Vec<WorkflowDeployment>,
+    pub definitions: ::prost::alloc::vec::Vec<WorkflowDefinition>,
     #[prost(string, tag = "2")]
     pub next_page_token: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct DeleteWorkflowDeploymentRequest {
+pub struct DeleteWorkflowDefinitionRequest {
     #[prost(string, tag = "1")]
-    pub deployment_id: ::prost::alloc::string::String,
+    pub definition_id: ::prost::alloc::string::String,
     #[prost(int64, tag = "2")]
     pub generation: i64,
     #[prost(string, tag = "3")]
     pub request_id: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct SetWorkflowDeploymentPausedRequest {
+pub struct SetWorkflowDefinitionPausedRequest {
     #[prost(string, tag = "1")]
-    pub deployment_id: ::prost::alloc::string::String,
+    pub definition_id: ::prost::alloc::string::String,
     #[prost(bool, tag = "2")]
     pub paused: bool,
     #[prost(string, tag = "3")]
@@ -3644,7 +3595,7 @@ pub struct SetWorkflowDeploymentPausedRequest {
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SetWorkflowActivationPausedRequest {
     #[prost(string, tag = "1")]
-    pub deployment_id: ::prost::alloc::string::String,
+    pub definition_id: ::prost::alloc::string::String,
     #[prost(string, tag = "2")]
     pub activation_id: ::prost::alloc::string::String,
     #[prost(bool, tag = "3")]
@@ -3672,9 +3623,9 @@ pub struct WorkflowEventTrigger {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct WorkflowRunTrigger {
     #[prost(string, tag = "1")]
-    pub deployment_id: ::prost::alloc::string::String,
+    pub definition_id: ::prost::alloc::string::String,
     #[prost(int64, tag = "2")]
-    pub deployment_generation: i64,
+    pub definition_generation: i64,
     #[prost(string, tag = "3")]
     pub activation_id: ::prost::alloc::string::String,
     #[prost(oneof = "workflow_run_trigger::Kind", tags = "10, 11, 12")]
@@ -3765,9 +3716,9 @@ pub struct WorkflowRun {
     #[prost(string, tag = "1")]
     pub id: ::prost::alloc::string::String,
     #[prost(string, tag = "2")]
-    pub deployment_id: ::prost::alloc::string::String,
+    pub definition_id: ::prost::alloc::string::String,
     #[prost(int64, tag = "3")]
-    pub deployment_generation: i64,
+    pub definition_generation: i64,
     #[prost(string, tag = "4")]
     pub workflow_key: ::prost::alloc::string::String,
     #[prost(enumeration = "WorkflowRunStatus", tag = "5")]
@@ -3796,8 +3747,6 @@ pub struct WorkflowRun {
     pub spec_digest: ::prost::alloc::string::String,
     #[prost(string, tag = "17")]
     pub action_table_digest: ::prost::alloc::string::String,
-    #[prost(string, tag = "18")]
-    pub provider_plan_digest: ::prost::alloc::string::String,
     #[prost(message, repeated, tag = "19")]
     pub steps: ::prost::alloc::vec::Vec<WorkflowStepState>,
     #[prost(message, optional, tag = "20")]
@@ -3806,9 +3755,9 @@ pub struct WorkflowRun {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StartWorkflowRunRequest {
     #[prost(string, tag = "1")]
-    pub deployment_id: ::prost::alloc::string::String,
+    pub definition_id: ::prost::alloc::string::String,
     #[prost(int64, tag = "2")]
-    pub deployment_generation: i64,
+    pub definition_generation: i64,
     #[prost(string, tag = "3")]
     pub activation_id: ::prost::alloc::string::String,
     #[prost(string, tag = "4")]
@@ -3830,9 +3779,9 @@ pub struct SignalWorkflowRunRequest {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SignalOrStartWorkflowRunRequest {
     #[prost(string, tag = "1")]
-    pub deployment_id: ::prost::alloc::string::String,
+    pub definition_id: ::prost::alloc::string::String,
     #[prost(int64, tag = "2")]
-    pub deployment_generation: i64,
+    pub definition_generation: i64,
     #[prost(string, tag = "3")]
     pub activation_id: ::prost::alloc::string::String,
     #[prost(string, tag = "4")]
@@ -3861,7 +3810,7 @@ pub struct GetWorkflowRunRequest {
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListWorkflowRunsRequest {
     #[prost(string, tag = "1")]
-    pub deployment_id: ::prost::alloc::string::String,
+    pub definition_id: ::prost::alloc::string::String,
     #[prost(int32, tag = "2")]
     pub page_size: i32,
     #[prost(string, tag = "3")]
@@ -3901,7 +3850,7 @@ pub struct DeliverWorkflowEventRequest {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct WorkflowEventDeliveryResult {
     #[prost(string, tag = "1")]
-    pub deployment_id: ::prost::alloc::string::String,
+    pub definition_id: ::prost::alloc::string::String,
     #[prost(string, tag = "2")]
     pub activation_id: ::prost::alloc::string::String,
     #[prost(message, optional, tag = "3")]
@@ -3984,23 +3933,19 @@ pub struct WorkflowHostActionSelector {
     #[prost(int64, tag = "2")]
     pub execution_ref_generation: i64,
     #[prost(string, tag = "3")]
-    pub execution_ref_seal: ::prost::alloc::string::String,
-    #[prost(string, tag = "4")]
     pub run_id: ::prost::alloc::string::String,
-    #[prost(string, tag = "7")]
+    #[prost(string, tag = "4")]
+    pub definition_id: ::prost::alloc::string::String,
+    #[prost(int64, tag = "5")]
+    pub definition_generation: i64,
+    #[prost(string, tag = "6")]
     pub step_id: ::prost::alloc::string::String,
-    #[prost(string, tag = "8")]
+    #[prost(string, tag = "7")]
     pub action_id: ::prost::alloc::string::String,
-    #[prost(int32, tag = "9")]
+    #[prost(int32, tag = "8")]
     pub attempt_number: i32,
-    #[prost(string, tag = "10")]
+    #[prost(string, tag = "9")]
     pub idempotency_key: ::prost::alloc::string::String,
-    #[prost(string, tag = "11")]
-    pub target_digest: ::prost::alloc::string::String,
-    #[prost(string, tag = "12")]
-    pub action_table_digest: ::prost::alloc::string::String,
-    #[prost(string, tag = "13")]
-    pub provider_plan_digest: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct WorkflowPluginActionPayload {
@@ -4053,11 +3998,11 @@ pub struct WorkflowActionResult {
     pub error: ::core::option::Option<WorkflowRunError>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
-pub struct ManagedWorkflowDeployment {
+pub struct ManagedWorkflowDefinition {
     #[prost(string, tag = "1")]
     pub provider_name: ::prost::alloc::string::String,
     #[prost(message, optional, tag = "2")]
-    pub deployment: ::core::option::Option<WorkflowDeployment>,
+    pub definition: ::core::option::Option<WorkflowDefinition>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ManagedWorkflowRun {
@@ -4080,59 +4025,48 @@ pub struct ManagedWorkflowRunSignal {
     pub workflow_key: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
-pub struct WorkflowManagerPlanDeploymentRequest {
+pub struct WorkflowManagerApplyDefinitionRequest {
     #[prost(string, tag = "1")]
     pub provider_name: ::prost::alloc::string::String,
     #[prost(message, optional, tag = "2")]
-    pub spec: ::core::option::Option<WorkflowDeploymentSpec>,
-    #[prost(string, tag = "3")]
-    pub invocation_token: ::prost::alloc::string::String,
-    #[prost(string, tag = "4")]
-    pub idempotency_key: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct WorkflowManagerApplyDeploymentRequest {
-    #[prost(string, tag = "1")]
-    pub provider_name: ::prost::alloc::string::String,
-    #[prost(message, optional, tag = "2")]
-    pub spec: ::core::option::Option<WorkflowDeploymentSpec>,
+    pub spec: ::core::option::Option<WorkflowDefinitionSpec>,
     #[prost(string, tag = "3")]
     pub invocation_token: ::prost::alloc::string::String,
     #[prost(string, tag = "4")]
     pub idempotency_key: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct WorkflowManagerGetDeploymentRequest {
+pub struct WorkflowManagerGetDefinitionRequest {
     #[prost(string, tag = "1")]
-    pub deployment_id: ::prost::alloc::string::String,
+    pub definition_id: ::prost::alloc::string::String,
     #[prost(string, tag = "2")]
     pub invocation_token: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct WorkflowManagerListDeploymentsRequest {
+pub struct WorkflowManagerListDefinitionsRequest {
     #[prost(string, tag = "1")]
     pub provider_name: ::prost::alloc::string::String,
     #[prost(string, tag = "2")]
     pub invocation_token: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
-pub struct WorkflowManagerListDeploymentsResponse {
+pub struct WorkflowManagerListDefinitionsResponse {
     #[prost(message, repeated, tag = "1")]
-    pub deployments: ::prost::alloc::vec::Vec<ManagedWorkflowDeployment>,
+    pub definitions: ::prost::alloc::vec::Vec<ManagedWorkflowDefinition>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct WorkflowManagerDeleteDeploymentRequest {
+pub struct WorkflowManagerDeleteDefinitionRequest {
     #[prost(string, tag = "1")]
-    pub deployment_id: ::prost::alloc::string::String,
+    pub definition_id: ::prost::alloc::string::String,
     #[prost(int64, tag = "2")]
     pub generation: i64,
     #[prost(string, tag = "3")]
     pub invocation_token: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct WorkflowManagerSetDeploymentPausedRequest {
+pub struct WorkflowManagerSetDefinitionPausedRequest {
     #[prost(string, tag = "1")]
-    pub deployment_id: ::prost::alloc::string::String,
+    pub definition_id: ::prost::alloc::string::String,
     #[prost(bool, tag = "2")]
     pub paused: bool,
     #[prost(string, tag = "3")]
@@ -4141,7 +4075,7 @@ pub struct WorkflowManagerSetDeploymentPausedRequest {
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WorkflowManagerSetActivationPausedRequest {
     #[prost(string, tag = "1")]
-    pub deployment_id: ::prost::alloc::string::String,
+    pub definition_id: ::prost::alloc::string::String,
     #[prost(string, tag = "2")]
     pub activation_id: ::prost::alloc::string::String,
     #[prost(bool, tag = "3")]
@@ -4154,9 +4088,9 @@ pub struct WorkflowManagerStartRunRequest {
     #[prost(string, tag = "1")]
     pub provider_name: ::prost::alloc::string::String,
     #[prost(string, tag = "2")]
-    pub deployment_id: ::prost::alloc::string::String,
+    pub definition_id: ::prost::alloc::string::String,
     #[prost(int64, tag = "3")]
-    pub deployment_generation: i64,
+    pub definition_generation: i64,
     #[prost(string, tag = "4")]
     pub activation_id: ::prost::alloc::string::String,
     #[prost(string, tag = "5")]
@@ -4182,9 +4116,9 @@ pub struct WorkflowManagerSignalOrStartRunRequest {
     #[prost(string, tag = "1")]
     pub provider_name: ::prost::alloc::string::String,
     #[prost(string, tag = "2")]
-    pub deployment_id: ::prost::alloc::string::String,
+    pub definition_id: ::prost::alloc::string::String,
     #[prost(int64, tag = "3")]
-    pub deployment_generation: i64,
+    pub definition_generation: i64,
     #[prost(string, tag = "4")]
     pub activation_id: ::prost::alloc::string::String,
     #[prost(string, tag = "5")]
@@ -4289,7 +4223,7 @@ impl WorkflowActionKind {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
-pub enum WorkflowDeploymentStatus {
+pub enum WorkflowDefinitionStatus {
     Unspecified = 0,
     Pending = 1,
     Active = 2,
@@ -4297,30 +4231,30 @@ pub enum WorkflowDeploymentStatus {
     Deleted = 4,
     Failed = 5,
 }
-impl WorkflowDeploymentStatus {
+impl WorkflowDefinitionStatus {
     /// String value of the enum field names used in the ProtoBuf definition.
     ///
     /// The values are not transformed in any way and thus are considered stable
     /// (if the ProtoBuf definition does not change) and safe for programmatic use.
     pub fn as_str_name(&self) -> &'static str {
         match self {
-            Self::Unspecified => "WORKFLOW_DEPLOYMENT_STATUS_UNSPECIFIED",
-            Self::Pending => "WORKFLOW_DEPLOYMENT_STATUS_PENDING",
-            Self::Active => "WORKFLOW_DEPLOYMENT_STATUS_ACTIVE",
-            Self::Paused => "WORKFLOW_DEPLOYMENT_STATUS_PAUSED",
-            Self::Deleted => "WORKFLOW_DEPLOYMENT_STATUS_DELETED",
-            Self::Failed => "WORKFLOW_DEPLOYMENT_STATUS_FAILED",
+            Self::Unspecified => "WORKFLOW_DEFINITION_STATUS_UNSPECIFIED",
+            Self::Pending => "WORKFLOW_DEFINITION_STATUS_PENDING",
+            Self::Active => "WORKFLOW_DEFINITION_STATUS_ACTIVE",
+            Self::Paused => "WORKFLOW_DEFINITION_STATUS_PAUSED",
+            Self::Deleted => "WORKFLOW_DEFINITION_STATUS_DELETED",
+            Self::Failed => "WORKFLOW_DEFINITION_STATUS_FAILED",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
     pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
         match value {
-            "WORKFLOW_DEPLOYMENT_STATUS_UNSPECIFIED" => Some(Self::Unspecified),
-            "WORKFLOW_DEPLOYMENT_STATUS_PENDING" => Some(Self::Pending),
-            "WORKFLOW_DEPLOYMENT_STATUS_ACTIVE" => Some(Self::Active),
-            "WORKFLOW_DEPLOYMENT_STATUS_PAUSED" => Some(Self::Paused),
-            "WORKFLOW_DEPLOYMENT_STATUS_DELETED" => Some(Self::Deleted),
-            "WORKFLOW_DEPLOYMENT_STATUS_FAILED" => Some(Self::Failed),
+            "WORKFLOW_DEFINITION_STATUS_UNSPECIFIED" => Some(Self::Unspecified),
+            "WORKFLOW_DEFINITION_STATUS_PENDING" => Some(Self::Pending),
+            "WORKFLOW_DEFINITION_STATUS_ACTIVE" => Some(Self::Active),
+            "WORKFLOW_DEFINITION_STATUS_PAUSED" => Some(Self::Paused),
+            "WORKFLOW_DEFINITION_STATUS_DELETED" => Some(Self::Deleted),
+            "WORKFLOW_DEFINITION_STATUS_FAILED" => Some(Self::Failed),
             _ => None,
         }
     }

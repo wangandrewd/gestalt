@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"maps"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -45,7 +46,6 @@ var (
 const workflowScheduleExecutionRefBasePrefix = "workflow_schedule:"
 const workflowEventTriggerExecutionRefBasePrefix = "workflow_event_trigger:"
 const workflowRunExecutionRefBasePrefix = "workflow_run:"
-const workflowDeploymentExecutionRefBasePrefix = "workflow_deployment:"
 const workflowDefinitionExecutionRefBasePrefix = "workflow_definition:"
 const (
 	workflowNoProviderPermissionsPlugin = "__gestalt.workflow.no_provider_permissions__"
@@ -78,7 +78,6 @@ type Service interface {
 	GetDefinition(ctx context.Context, p *principal.Principal, definitionID string) (*ManagedDefinition, error)
 	UpdateDefinition(ctx context.Context, p *principal.Principal, definitionID string, req DefinitionUpsert) (*ManagedDefinition, error)
 	DeleteDefinition(ctx context.Context, p *principal.Principal, definitionID string) error
-	PlanDeployment(ctx context.Context, p *principal.Principal, req DeploymentPlan) (*coreworkflow.CompileTargetResponse, error)
 	ApplyDeployment(ctx context.Context, p *principal.Principal, req DeploymentApply) (*ManagedDeployment, error)
 	GetDeployment(ctx context.Context, p *principal.Principal, deploymentID string) (*ManagedDeployment, error)
 	ListDeployments(ctx context.Context, p *principal.Principal) ([]*ManagedDeployment, error)
@@ -161,13 +160,6 @@ type DefinitionUpsert struct {
 	IdempotencyKey   string
 	CallerPluginName string
 	Permissions      []core.AccessPermission
-}
-
-type DeploymentPlan struct {
-	ProviderName     string
-	Spec             coreworkflow.DeploymentSpec
-	IdempotencyKey   string
-	CallerPluginName string
 }
 
 type DeploymentApply struct {
@@ -276,12 +268,11 @@ type ManagedRunSignal struct {
 }
 
 type workflowTargetPlan struct {
-	SpecDigest         string
-	TargetDigest       string
-	ActionTableDigest  string
-	ProviderPlanID     string
-	ProviderPlanDigest string
-	SemanticsVersion   string
+	SpecDigest        string
+	TargetDigest      string
+	ActionTableDigest string
+	PermissionsDigest string
+	SemanticsVersion  string
 }
 
 const (
@@ -597,31 +588,6 @@ func (m *Manager) DeleteDefinition(ctx context.Context, p *principal.Principal, 
 	return nil
 }
 
-func (m *Manager) PlanDeployment(ctx context.Context, p *principal.Principal, req DeploymentPlan) (*coreworkflow.CompileTargetResponse, error) {
-	p = principal.Canonicalized(p)
-	if strings.TrimSpace(principalSubjectID(p)) == "" {
-		return nil, ErrWorkflowSubjectRequired
-	}
-	if m == nil || m.workflow == nil {
-		return nil, ErrWorkflowNotConfigured
-	}
-	_, provider, err := m.resolveProviderSelection(strings.TrimSpace(req.ProviderName))
-	if err != nil {
-		return nil, err
-	}
-	spec := req.Spec
-	target, err := m.resolveTarget(ctx, p, spec.Target, req.CallerPluginName)
-	if err != nil {
-		return nil, err
-	}
-	spec.Target = target
-	plan, err := m.compileWorkflowDeploymentPlan(ctx, provider, spec)
-	if err != nil {
-		return nil, err
-	}
-	return workflowTargetPlanResponse(plan), nil
-}
-
 func (m *Manager) ApplyDeployment(ctx context.Context, p *principal.Principal, req DeploymentApply) (*ManagedDeployment, error) {
 	p = principal.Canonicalized(p)
 	if strings.TrimSpace(principalSubjectID(p)) == "" {
@@ -644,15 +610,14 @@ func (m *Manager) ApplyDeployment(ctx context.Context, p *principal.Principal, r
 	if err != nil {
 		return nil, err
 	}
-	executionRefID := newDeploymentExecutionRefID(spec.ID, workflowCreateIdempotencyScope(p, req.CallerPluginName, req.IdempotencyKey))
+	executionRefID := newDeploymentExecutionRefID(spec.ID, spec.Generation)
 	ref, err := m.putExecutionRefWithPermissionsAndPlan(ctx, executionRefID, providerName, provider, target, p, req.CallerPluginName, "", spec.Permissions, plan)
 	if err != nil {
 		return nil, err
 	}
-	binding := workflowDeploymentPlanBinding(ref, plan, strings.TrimSpace(req.IdempotencyKey), spec.ID, spec.Generation)
-	deployment, err := provider.ApplyWorkflowDeployment(ctx, coreworkflow.ApplyDeploymentRequest{
+	binding := workflowDeploymentDefinitionBinding(ref, plan, strings.TrimSpace(req.IdempotencyKey), spec.ID, spec.Generation)
+	deployment, err := provider.ApplyWorkflowDefinition(ctx, coreworkflow.ApplyDeploymentRequest{
 		Spec:      spec,
-		Plan:      workflowTargetPlanResponse(plan),
 		Binding:   binding,
 		RequestID: strings.TrimSpace(req.IdempotencyKey),
 	})
@@ -664,6 +629,7 @@ func (m *Manager) ApplyDeployment(ctx context.Context, p *principal.Principal, r
 		m.revokeExecutionRef(ctx, ref)
 		return nil, core.ErrNotFound
 	}
+	m.revokeOtherDeploymentExecutionRefs(ctx, spec.ID, ref.ID, p)
 	return &ManagedDeployment{ProviderName: providerName, Deployment: deployment, ExecutionRef: ref, provider: provider}, nil
 }
 
@@ -672,7 +638,7 @@ func (m *Manager) GetDeployment(ctx context.Context, p *principal.Principal, dep
 	if err != nil {
 		return nil, err
 	}
-	deployment, err := provider.GetWorkflowDeployment(ctx, coreworkflow.GetDeploymentRequest{DeploymentID: strings.TrimSpace(deploymentID)})
+	deployment, err := provider.GetWorkflowDefinition(ctx, coreworkflow.GetDeploymentRequest{DefinitionID: strings.TrimSpace(deploymentID)})
 	if err != nil {
 		return nil, err
 	}
@@ -697,7 +663,7 @@ func (m *Manager) ListDeployments(ctx context.Context, p *principal.Principal) (
 		if err != nil {
 			return nil, err
 		}
-		deployment, err := provider.GetWorkflowDeployment(ctx, coreworkflow.GetDeploymentRequest{DeploymentID: deploymentID})
+		deployment, err := provider.GetWorkflowDefinition(ctx, coreworkflow.GetDeploymentRequest{DefinitionID: deploymentID})
 		if err != nil {
 			if isWorkflowProviderNotFound(err) {
 				continue
@@ -717,7 +683,7 @@ func (m *Manager) DeleteDeployment(ctx context.Context, p *principal.Principal, 
 	if err != nil {
 		return err
 	}
-	if err := provider.DeleteWorkflowDeployment(ctx, coreworkflow.DeleteDeploymentRequest{DeploymentID: strings.TrimSpace(deploymentID)}); err != nil {
+	if err := provider.DeleteWorkflowDefinition(ctx, coreworkflow.DeleteDeploymentRequest{DefinitionID: strings.TrimSpace(deploymentID)}); err != nil {
 		return err
 	}
 	m.revokeExecutionRef(ctx, ref)
@@ -729,7 +695,7 @@ func (m *Manager) SetDeploymentPaused(ctx context.Context, p *principal.Principa
 	if err != nil {
 		return nil, err
 	}
-	deployment, err := provider.SetWorkflowDeploymentPaused(ctx, coreworkflow.SetDeploymentPausedRequest{DeploymentID: strings.TrimSpace(deploymentID), Paused: paused})
+	deployment, err := provider.SetWorkflowDefinitionPaused(ctx, coreworkflow.SetDeploymentPausedRequest{DefinitionID: strings.TrimSpace(deploymentID), Paused: paused})
 	if err != nil {
 		return nil, err
 	}
@@ -745,7 +711,7 @@ func (m *Manager) SetActivationPaused(ctx context.Context, p *principal.Principa
 		return nil, err
 	}
 	deployment, err := provider.SetWorkflowActivationPaused(ctx, coreworkflow.SetActivationPausedRequest{
-		DeploymentID: strings.TrimSpace(deploymentID),
+		DefinitionID: strings.TrimSpace(deploymentID),
 		ActivationID: strings.TrimSpace(activationID),
 		Paused:       paused,
 	})
@@ -1305,14 +1271,14 @@ func (m *Manager) StartRun(ctx context.Context, p *principal.Principal, req RunS
 	if err != nil {
 		return nil, err
 	}
-	binding := workflowPlanBinding(ref, plan, req.IdempotencyKey, false)
+	binding := workflowDefinitionBinding(ref, plan, req.IdempotencyKey, false)
 	run, err := provider.StartRun(ctx, coreworkflow.StartRunRequest{
-		Target:         target,
-		IdempotencyKey: strings.TrimSpace(req.IdempotencyKey),
-		WorkflowKey:    strings.TrimSpace(req.WorkflowKey),
-		CreatedBy:      workflowActorFromPrincipal(p),
-		ExecutionRef:   executionRefID,
-		PlanBinding:    binding,
+		Target:            target,
+		IdempotencyKey:    strings.TrimSpace(req.IdempotencyKey),
+		WorkflowKey:       strings.TrimSpace(req.WorkflowKey),
+		CreatedBy:         workflowActorFromPrincipal(p),
+		ExecutionRef:      executionRefID,
+		DefinitionBinding: binding,
 	})
 	if err != nil {
 		if createdRef {
@@ -1342,7 +1308,7 @@ func (m *Manager) startDeploymentRun(ctx context.Context, p *principal.Principal
 	if requestedProvider := strings.TrimSpace(req.ProviderName); requestedProvider != "" && requestedProvider != providerName {
 		return nil, core.ErrNotFound
 	}
-	deployment, err := provider.GetWorkflowDeployment(ctx, coreworkflow.GetDeploymentRequest{DeploymentID: strings.TrimSpace(req.DeploymentID)})
+	deployment, err := provider.GetWorkflowDefinition(ctx, coreworkflow.GetDeploymentRequest{DefinitionID: strings.TrimSpace(req.DeploymentID)})
 	if err != nil {
 		return nil, err
 	}
@@ -1353,10 +1319,10 @@ func (m *Manager) startDeploymentRun(ctx context.Context, p *principal.Principal
 	if generation == 0 {
 		generation = deployment.Spec.Generation
 	}
-	binding := workflowDeploymentPlanBinding(ref, workflowTargetPlanFromDeployment(deployment, ref), req.IdempotencyKey, deployment.Spec.ID, generation)
+	binding := workflowDeploymentDefinitionBinding(ref, workflowTargetPlanFromDeployment(deployment, ref), req.IdempotencyKey, deployment.Spec.ID, generation)
 	run, err := provider.StartRun(ctx, coreworkflow.StartRunRequest{
-		DeploymentID:         strings.TrimSpace(deployment.Spec.ID),
-		DeploymentGeneration: generation,
+		DefinitionID:         strings.TrimSpace(deployment.Spec.ID),
+		DefinitionGeneration: generation,
 		ActivationID:         strings.TrimSpace(req.ActivationID),
 		Target:               ref.Target,
 		Input:                maps.Clone(req.Input),
@@ -1364,7 +1330,7 @@ func (m *Manager) startDeploymentRun(ctx context.Context, p *principal.Principal
 		WorkflowKey:          strings.TrimSpace(req.WorkflowKey),
 		CreatedBy:            workflowActorFromPrincipal(p),
 		ExecutionRef:         strings.TrimSpace(ref.ID),
-		PlanBinding:          binding,
+		DefinitionBinding:    binding,
 	})
 	if err != nil {
 		return nil, err
@@ -1570,16 +1536,16 @@ func (m *Manager) SignalOrStartRun(ctx context.Context, p *principal.Principal, 
 	if err != nil {
 		return nil, err
 	}
-	binding := workflowPlanBinding(ref, plan, req.IdempotencyKey, false)
+	binding := workflowDefinitionBinding(ref, plan, req.IdempotencyKey, false)
 	phase = "provider_signal_or_start"
 	resp, err := provider.SignalOrStartRun(ctx, coreworkflow.SignalOrStartRunRequest{
-		WorkflowKey:    workflowKey,
-		Target:         target,
-		IdempotencyKey: strings.TrimSpace(req.IdempotencyKey),
-		CreatedBy:      workflowActorFromPrincipal(p),
-		ExecutionRef:   executionRefID,
-		Signal:         signal,
-		PlanBinding:    binding,
+		WorkflowKey:       workflowKey,
+		Target:            target,
+		IdempotencyKey:    strings.TrimSpace(req.IdempotencyKey),
+		CreatedBy:         workflowActorFromPrincipal(p),
+		ExecutionRef:      executionRefID,
+		Signal:            signal,
+		DefinitionBinding: binding,
 	})
 	if err != nil {
 		return nil, err
@@ -1596,7 +1562,7 @@ func (m *Manager) signalOrStartDeploymentRun(ctx context.Context, p *principal.P
 	if requestedProvider := strings.TrimSpace(req.ProviderName); requestedProvider != "" && requestedProvider != providerName {
 		return nil, core.ErrNotFound
 	}
-	deployment, err := provider.GetWorkflowDeployment(ctx, coreworkflow.GetDeploymentRequest{DeploymentID: strings.TrimSpace(req.DeploymentID)})
+	deployment, err := provider.GetWorkflowDefinition(ctx, coreworkflow.GetDeploymentRequest{DefinitionID: strings.TrimSpace(req.DeploymentID)})
 	if err != nil {
 		return nil, err
 	}
@@ -1607,10 +1573,10 @@ func (m *Manager) signalOrStartDeploymentRun(ctx context.Context, p *principal.P
 	if generation == 0 {
 		generation = deployment.Spec.Generation
 	}
-	binding := workflowDeploymentPlanBinding(ref, workflowTargetPlanFromDeployment(deployment, ref), req.IdempotencyKey, deployment.Spec.ID, generation)
+	binding := workflowDeploymentDefinitionBinding(ref, workflowTargetPlanFromDeployment(deployment, ref), req.IdempotencyKey, deployment.Spec.ID, generation)
 	resp, err := provider.SignalOrStartRun(ctx, coreworkflow.SignalOrStartRunRequest{
-		DeploymentID:         strings.TrimSpace(deployment.Spec.ID),
-		DeploymentGeneration: generation,
+		DefinitionID:         strings.TrimSpace(deployment.Spec.ID),
+		DefinitionGeneration: generation,
 		ActivationID:         strings.TrimSpace(req.ActivationID),
 		WorkflowKey:          strings.TrimSpace(req.WorkflowKey),
 		Target:               ref.Target,
@@ -1619,7 +1585,7 @@ func (m *Manager) signalOrStartDeploymentRun(ctx context.Context, p *principal.P
 		CreatedBy:            workflowActorFromPrincipal(p),
 		ExecutionRef:         strings.TrimSpace(ref.ID),
 		Signal:               signal,
-		PlanBinding:          binding,
+		DefinitionBinding:    binding,
 	})
 	if err != nil {
 		return nil, err
@@ -1688,7 +1654,7 @@ func workflowManagerErrorType(err error) string {
 	case errors.Is(err, ErrWorkflowNotConfigured):
 		return "workflow_not_configured"
 	case errors.Is(err, ErrExecutionRefsNotConfigured):
-		return "workflow_execution_refs_not_configured"
+		return "workflow_execution_ref_store_not_configured"
 	case errors.Is(err, ErrWorkflowSubjectRequired):
 		return "workflow_subject_required"
 	case errors.Is(err, ErrDuplicateExecutionRefs):
@@ -1834,7 +1800,7 @@ func (m *Manager) ListSchedules(ctx context.Context, p *principal.Principal) ([]
 		if err != nil {
 			return nil, err
 		}
-		deployment, err := provider.GetWorkflowDeployment(ctx, coreworkflow.GetDeploymentRequest{DeploymentID: scheduleID})
+		deployment, err := provider.GetWorkflowDefinition(ctx, coreworkflow.GetDeploymentRequest{DefinitionID: scheduleID})
 		if err != nil {
 			if isWorkflowProviderNotFound(err) {
 				continue
@@ -1937,10 +1903,9 @@ func (m *Manager) CreateSchedule(ctx context.Context, p *principal.Principal, re
 	if err != nil {
 		return nil, err
 	}
-	binding := workflowPlanBinding(ref, plan, req.IdempotencyKey, false)
-	deployment, err := provider.ApplyWorkflowDeployment(ctx, coreworkflow.ApplyDeploymentRequest{
+	binding := workflowDefinitionBinding(ref, plan, req.IdempotencyKey, false)
+	deployment, err := provider.ApplyWorkflowDefinition(ctx, coreworkflow.ApplyDeploymentRequest{
 		Spec:      workflowScheduleDeploymentSpec(scheduleID, target, req),
-		Plan:      workflowTargetPlanResponse(plan),
 		Binding:   binding,
 		RequestID: strings.TrimSpace(req.IdempotencyKey),
 	})
@@ -2041,10 +2006,9 @@ func (m *Manager) UpdateSchedule(ctx context.Context, p *principal.Principal, sc
 	if err != nil {
 		return nil, err
 	}
-	binding := workflowPlanBinding(nextRef, plan, req.IdempotencyKey, false)
-	deployment, err := nextProvider.ApplyWorkflowDeployment(ctx, coreworkflow.ApplyDeploymentRequest{
+	binding := workflowDefinitionBinding(nextRef, plan, req.IdempotencyKey, false)
+	deployment, err := nextProvider.ApplyWorkflowDefinition(ctx, coreworkflow.ApplyDeploymentRequest{
 		Spec:      workflowScheduleDeploymentSpec(strings.TrimSpace(existing.Schedule.ID), target, req),
-		Plan:      workflowTargetPlanResponse(plan),
 		Binding:   binding,
 		RequestID: strings.TrimSpace(req.IdempotencyKey),
 	})
@@ -2053,12 +2017,12 @@ func (m *Manager) UpdateSchedule(ctx context.Context, p *principal.Principal, sc
 		return nil, err
 	}
 	if strings.TrimSpace(existing.ProviderName) != nextProviderName {
-		if err := existingProvider(existing).DeleteWorkflowDeployment(ctx, coreworkflow.DeleteDeploymentRequest{
-			DeploymentID: strings.TrimSpace(existing.Schedule.ID),
+		if err := existingProvider(existing).DeleteWorkflowDefinition(ctx, coreworkflow.DeleteDeploymentRequest{
+			DefinitionID: strings.TrimSpace(existing.Schedule.ID),
 			RequestID:    strings.TrimSpace(req.IdempotencyKey),
 		}); err != nil {
-			_ = nextProvider.DeleteWorkflowDeployment(ctx, coreworkflow.DeleteDeploymentRequest{
-				DeploymentID: strings.TrimSpace(existing.Schedule.ID),
+			_ = nextProvider.DeleteWorkflowDefinition(ctx, coreworkflow.DeleteDeploymentRequest{
+				DefinitionID: strings.TrimSpace(existing.Schedule.ID),
 				RequestID:    strings.TrimSpace(req.IdempotencyKey),
 			})
 			m.revokeExecutionRef(ctx, nextRef)
@@ -2091,8 +2055,8 @@ func (m *Manager) DeleteSchedule(ctx context.Context, p *principal.Principal, sc
 	if value.ExecutionRef != nil {
 		audit.setWorkflowTarget(value.ExecutionRef.Target)
 	}
-	if err := existingProvider(value).DeleteWorkflowDeployment(ctx, coreworkflow.DeleteDeploymentRequest{
-		DeploymentID: strings.TrimSpace(value.Schedule.ID),
+	if err := existingProvider(value).DeleteWorkflowDefinition(ctx, coreworkflow.DeleteDeploymentRequest{
+		DefinitionID: strings.TrimSpace(value.Schedule.ID),
 	}); err != nil {
 		return err
 	}
@@ -2122,8 +2086,8 @@ func (m *Manager) PauseSchedule(ctx context.Context, p *principal.Principal, sch
 	if value.ExecutionRef != nil {
 		audit.setWorkflowTarget(value.ExecutionRef.Target)
 	}
-	deployment, err := existingProvider(value).SetWorkflowDeploymentPaused(ctx, coreworkflow.SetDeploymentPausedRequest{
-		DeploymentID: strings.TrimSpace(value.Schedule.ID),
+	deployment, err := existingProvider(value).SetWorkflowDefinitionPaused(ctx, coreworkflow.SetDeploymentPausedRequest{
+		DefinitionID: strings.TrimSpace(value.Schedule.ID),
 		Paused:       true,
 	})
 	if err != nil {
@@ -2155,8 +2119,8 @@ func (m *Manager) ResumeSchedule(ctx context.Context, p *principal.Principal, sc
 	if value.ExecutionRef != nil {
 		audit.setWorkflowTarget(value.ExecutionRef.Target)
 	}
-	deployment, err := existingProvider(value).SetWorkflowDeploymentPaused(ctx, coreworkflow.SetDeploymentPausedRequest{
-		DeploymentID: strings.TrimSpace(value.Schedule.ID),
+	deployment, err := existingProvider(value).SetWorkflowDefinitionPaused(ctx, coreworkflow.SetDeploymentPausedRequest{
+		DefinitionID: strings.TrimSpace(value.Schedule.ID),
 		Paused:       false,
 	})
 	if err != nil {
@@ -2184,7 +2148,7 @@ func (m *Manager) ListEventTriggers(ctx context.Context, p *principal.Principal)
 		if err != nil {
 			return nil, err
 		}
-		deployment, err := provider.GetWorkflowDeployment(ctx, coreworkflow.GetDeploymentRequest{DeploymentID: triggerID})
+		deployment, err := provider.GetWorkflowDefinition(ctx, coreworkflow.GetDeploymentRequest{DefinitionID: triggerID})
 		if err != nil {
 			if isWorkflowProviderNotFound(err) {
 				continue
@@ -2291,10 +2255,9 @@ func (m *Manager) CreateEventTrigger(ctx context.Context, p *principal.Principal
 	if err != nil {
 		return nil, err
 	}
-	binding := workflowPlanBinding(ref, plan, req.IdempotencyKey, false)
-	deployment, err := provider.ApplyWorkflowDeployment(ctx, coreworkflow.ApplyDeploymentRequest{
+	binding := workflowDefinitionBinding(ref, plan, req.IdempotencyKey, false)
+	deployment, err := provider.ApplyWorkflowDefinition(ctx, coreworkflow.ApplyDeploymentRequest{
 		Spec:      workflowEventTriggerDeploymentSpec(triggerID, target, match, req),
-		Plan:      workflowTargetPlanResponse(plan),
 		Binding:   binding,
 		RequestID: strings.TrimSpace(req.IdempotencyKey),
 	})
@@ -2386,10 +2349,9 @@ func (m *Manager) UpdateEventTrigger(ctx context.Context, p *principal.Principal
 	if err != nil {
 		return nil, err
 	}
-	binding := workflowPlanBinding(nextRef, plan, req.IdempotencyKey, false)
-	deployment, err := nextProvider.ApplyWorkflowDeployment(ctx, coreworkflow.ApplyDeploymentRequest{
+	binding := workflowDefinitionBinding(nextRef, plan, req.IdempotencyKey, false)
+	deployment, err := nextProvider.ApplyWorkflowDefinition(ctx, coreworkflow.ApplyDeploymentRequest{
 		Spec:      workflowEventTriggerDeploymentSpec(strings.TrimSpace(existing.Trigger.ID), target, match, req),
-		Plan:      workflowTargetPlanResponse(plan),
 		Binding:   binding,
 		RequestID: strings.TrimSpace(req.IdempotencyKey),
 	})
@@ -2398,12 +2360,12 @@ func (m *Manager) UpdateEventTrigger(ctx context.Context, p *principal.Principal
 		return nil, err
 	}
 	if strings.TrimSpace(existing.ProviderName) != nextProviderName {
-		if err := existingEventTriggerProvider(existing).DeleteWorkflowDeployment(ctx, coreworkflow.DeleteDeploymentRequest{
-			DeploymentID: strings.TrimSpace(existing.Trigger.ID),
+		if err := existingEventTriggerProvider(existing).DeleteWorkflowDefinition(ctx, coreworkflow.DeleteDeploymentRequest{
+			DefinitionID: strings.TrimSpace(existing.Trigger.ID),
 			RequestID:    strings.TrimSpace(req.IdempotencyKey),
 		}); err != nil {
-			_ = nextProvider.DeleteWorkflowDeployment(ctx, coreworkflow.DeleteDeploymentRequest{
-				DeploymentID: strings.TrimSpace(existing.Trigger.ID),
+			_ = nextProvider.DeleteWorkflowDefinition(ctx, coreworkflow.DeleteDeploymentRequest{
+				DefinitionID: strings.TrimSpace(existing.Trigger.ID),
 				RequestID:    strings.TrimSpace(req.IdempotencyKey),
 			})
 			m.revokeExecutionRef(ctx, nextRef)
@@ -2436,8 +2398,8 @@ func (m *Manager) DeleteEventTrigger(ctx context.Context, p *principal.Principal
 	if value.ExecutionRef != nil {
 		audit.setWorkflowTarget(value.ExecutionRef.Target)
 	}
-	if err := existingEventTriggerProvider(value).DeleteWorkflowDeployment(ctx, coreworkflow.DeleteDeploymentRequest{
-		DeploymentID: strings.TrimSpace(value.Trigger.ID),
+	if err := existingEventTriggerProvider(value).DeleteWorkflowDefinition(ctx, coreworkflow.DeleteDeploymentRequest{
+		DefinitionID: strings.TrimSpace(value.Trigger.ID),
 	}); err != nil {
 		return err
 	}
@@ -2467,8 +2429,8 @@ func (m *Manager) PauseEventTrigger(ctx context.Context, p *principal.Principal,
 	if value.ExecutionRef != nil {
 		audit.setWorkflowTarget(value.ExecutionRef.Target)
 	}
-	deployment, err := existingEventTriggerProvider(value).SetWorkflowDeploymentPaused(ctx, coreworkflow.SetDeploymentPausedRequest{
-		DeploymentID: strings.TrimSpace(value.Trigger.ID),
+	deployment, err := existingEventTriggerProvider(value).SetWorkflowDefinitionPaused(ctx, coreworkflow.SetDeploymentPausedRequest{
+		DefinitionID: strings.TrimSpace(value.Trigger.ID),
 		Paused:       true,
 	})
 	if err != nil {
@@ -2500,8 +2462,8 @@ func (m *Manager) ResumeEventTrigger(ctx context.Context, p *principal.Principal
 	if value.ExecutionRef != nil {
 		audit.setWorkflowTarget(value.ExecutionRef.Target)
 	}
-	deployment, err := existingEventTriggerProvider(value).SetWorkflowDeploymentPaused(ctx, coreworkflow.SetDeploymentPausedRequest{
-		DeploymentID: strings.TrimSpace(value.Trigger.ID),
+	deployment, err := existingEventTriggerProvider(value).SetWorkflowDefinitionPaused(ctx, coreworkflow.SetDeploymentPausedRequest{
+		DefinitionID: strings.TrimSpace(value.Trigger.ID),
 		Paused:       false,
 	})
 	if err != nil {
@@ -2863,7 +2825,7 @@ func (m *Manager) requireOwnedSchedule(ctx context.Context, scheduleID string, p
 	if err != nil {
 		return nil, err
 	}
-	deployment, err := provider.GetWorkflowDeployment(ctx, coreworkflow.GetDeploymentRequest{DeploymentID: scheduleID})
+	deployment, err := provider.GetWorkflowDefinition(ctx, coreworkflow.GetDeploymentRequest{DefinitionID: scheduleID})
 	if err != nil {
 		return nil, err
 	}
@@ -2895,7 +2857,7 @@ func (m *Manager) requireOwnedEventTrigger(ctx context.Context, triggerID string
 	if err != nil {
 		return nil, err
 	}
-	deployment, err := provider.GetWorkflowDeployment(ctx, coreworkflow.GetDeploymentRequest{DeploymentID: triggerID})
+	deployment, err := provider.GetWorkflowDefinition(ctx, coreworkflow.GetDeploymentRequest{DefinitionID: triggerID})
 	if err != nil {
 		return nil, err
 	}
@@ -2922,14 +2884,20 @@ func (m *Manager) requireOwnedDeploymentExecutionRef(ctx context.Context, deploy
 	}
 	prefix := deploymentExecutionRefPrefix(deploymentID)
 	var match *coreworkflow.ExecutionReference
+	var matchGeneration int64
 	for _, ref := range refs {
 		if !strings.HasPrefix(strings.TrimSpace(ref.ID), prefix) {
 			continue
 		}
-		if match != nil {
+		generation := deploymentGenerationFromExecutionRefID(ref.ID)
+		if match != nil && generation == matchGeneration {
 			return nil, "", nil, fmt.Errorf("%w: %s", ErrDuplicateExecutionRefs, deploymentID)
 		}
+		if match != nil && generation < matchGeneration {
+			continue
+		}
 		match = ref
+		matchGeneration = generation
 	}
 	if match == nil || !m.allowTarget(ctx, p, match.Target) {
 		return nil, "", nil, core.ErrNotFound
@@ -3060,7 +3028,12 @@ func (m *Manager) compileWorkflowTargetPlan(ctx context.Context, provider corewo
 }
 
 func (m *Manager) compileWorkflowDeploymentPlan(ctx context.Context, provider coreworkflow.Provider, spec coreworkflow.DeploymentSpec) (*workflowTargetPlan, error) {
+	_ = ctx
+	_ = provider
 	target := spec.Target
+	if len(target.Steps) > 0 && strings.TrimSpace(spec.WorkflowSemanticsVersion) == "" {
+		spec.WorkflowSemanticsVersion = workflowStepsSemanticsVersion
+	}
 	targetDigest, err := coreworkflow.TargetFingerprint(target)
 	if err != nil {
 		return nil, fmt.Errorf("workflow target digest: %w", err)
@@ -3081,52 +3054,10 @@ func (m *Manager) compileWorkflowDeploymentPlan(ctx context.Context, provider co
 	} else {
 		plan.ActionTableDigest = actionTableDigest
 	}
-	if len(target.Steps) == 0 {
-		return plan, nil
-	}
-	plan.SemanticsVersion = workflowStepsSemanticsVersion
-	deployments, ok := provider.(coreworkflow.DeploymentProvider)
-	if !ok {
-		return nil, fmt.Errorf("%w: workflow provider does not support target.steps", invocation.ErrInvalidInvocation)
-	}
-	resp, err := deployments.PlanWorkflow(ctx, coreworkflow.PlanWorkflowRequest{
-		Spec:                          spec,
-		SpecDigest:                    specDigest,
-		TargetDigest:                  targetDigest,
-		ActionTableDigest:             plan.ActionTableDigest,
-		TargetCanonicalizationVersion: workflowTargetCanonicalizationV1,
-		WorkflowSemanticsVersion:      workflowStepsSemanticsVersion,
-	})
-	if err != nil {
-		return nil, err
-	}
-	if resp == nil {
-		return nil, fmt.Errorf("%w: workflow provider compile returned no plan", invocation.ErrInternal)
-	}
-	if len(resp.Unsupported) > 0 {
-		return nil, fmt.Errorf("%w: workflow provider does not support %s: %s", invocation.ErrInvalidInvocation, strings.TrimSpace(resp.Unsupported[0].Feature), strings.TrimSpace(resp.Unsupported[0].Reason))
-	}
-	if acceptedSpecDigest := strings.TrimSpace(resp.AcceptedSpecDigest); acceptedSpecDigest != "" && acceptedSpecDigest != specDigest {
-		return nil, fmt.Errorf("%w: workflow provider accepted spec digest %q does not match %q", invocation.ErrInternal, acceptedSpecDigest, specDigest)
-	}
-	plan.ProviderPlanID = strings.TrimSpace(resp.ProviderPlanID)
-	plan.ProviderPlanDigest = strings.TrimSpace(resp.ProviderPlanDigest)
-	if plan.ProviderPlanDigest == "" {
-		return nil, fmt.Errorf("%w: workflow provider compile returned empty provider_plan_digest", invocation.ErrInternal)
+	if len(target.Steps) > 0 {
+		plan.SemanticsVersion = workflowStepsSemanticsVersion
 	}
 	return plan, nil
-}
-
-func workflowTargetPlanResponse(plan *workflowTargetPlan) *coreworkflow.CompileTargetResponse {
-	if plan == nil {
-		return nil
-	}
-	return &coreworkflow.CompileTargetResponse{
-		AcceptedSpecDigest:    strings.TrimSpace(plan.SpecDigest),
-		ProviderPlanID:        strings.TrimSpace(plan.ProviderPlanID),
-		ProviderPlanDigest:    strings.TrimSpace(plan.ProviderPlanDigest),
-		SupportedFeatureFlags: nil,
-	}
 }
 
 func workflowDeploymentSpecForApply(spec coreworkflow.DeploymentSpec, idempotencyScope string) coreworkflow.DeploymentSpec {
@@ -3155,36 +3086,34 @@ func workflowDeploymentSpecForApply(spec coreworkflow.DeploymentSpec, idempotenc
 	return spec
 }
 
-func workflowPlanBinding(ref *coreworkflow.ExecutionReference, plan *workflowTargetPlan, idempotencyKey string, prepareOnly bool) *coreworkflow.PlanBinding {
+func workflowDefinitionBinding(ref *coreworkflow.ExecutionReference, plan *workflowTargetPlan, idempotencyKey string, prepareOnly bool) *coreworkflow.DefinitionBinding {
+	_ = prepareOnly
 	if ref == nil {
 		return nil
 	}
 	if plan == nil {
 		plan = &workflowTargetPlan{}
 	}
-	return &coreworkflow.PlanBinding{
-		ID:                     newWorkflowPlanBindingID(ref.ID, plan.ProviderPlanDigest, idempotencyKey),
-		ExecutionRef:           strings.TrimSpace(ref.ID),
-		ExecutionRefGeneration: ref.Generation,
-		ExecutionRefSeal:       strings.TrimSpace(ref.Seal),
-		SpecDigest:             strings.TrimSpace(plan.SpecDigest),
-		TargetDigest:           strings.TrimSpace(plan.TargetDigest),
-		ActionTableDigest:      strings.TrimSpace(plan.ActionTableDigest),
-		ProviderPlanID:         strings.TrimSpace(plan.ProviderPlanID),
-		ProviderPlanDigest:     strings.TrimSpace(plan.ProviderPlanDigest),
-		SemanticsVersion:       strings.TrimSpace(plan.SemanticsVersion),
-		IdempotencyKey:         strings.TrimSpace(idempotencyKey),
-		PrepareOnly:            prepareOnly,
+	return &coreworkflow.DefinitionBinding{
+		ID:                       newWorkflowDefinitionBindingID(ref.ID, idempotencyKey),
+		ExecutionRef:             strings.TrimSpace(ref.ID),
+		ExecutionRefGeneration:   ref.Generation,
+		SpecDigest:               strings.TrimSpace(plan.SpecDigest),
+		TargetDigest:             strings.TrimSpace(plan.TargetDigest),
+		ActionTableDigest:        strings.TrimSpace(plan.ActionTableDigest),
+		PermissionsDigest:        strings.TrimSpace(ref.PermissionsDigest),
+		WorkflowSemanticsVersion: strings.TrimSpace(plan.SemanticsVersion),
+		RequestID:                strings.TrimSpace(idempotencyKey),
 	}
 }
 
-func workflowDeploymentPlanBinding(ref *coreworkflow.ExecutionReference, plan *workflowTargetPlan, idempotencyKey, deploymentID string, deploymentGeneration int64) *coreworkflow.PlanBinding {
-	binding := workflowPlanBinding(ref, plan, idempotencyKey, false)
+func workflowDeploymentDefinitionBinding(ref *coreworkflow.ExecutionReference, plan *workflowTargetPlan, idempotencyKey, deploymentID string, deploymentGeneration int64) *coreworkflow.DefinitionBinding {
+	binding := workflowDefinitionBinding(ref, plan, idempotencyKey, false)
 	if binding == nil {
 		return nil
 	}
-	binding.DeploymentID = strings.TrimSpace(deploymentID)
-	binding.DeploymentGeneration = deploymentGeneration
+	binding.DefinitionID = strings.TrimSpace(deploymentID)
+	binding.DefinitionGeneration = deploymentGeneration
 	binding.RequestID = strings.TrimSpace(idempotencyKey)
 	return binding
 }
@@ -3195,16 +3124,15 @@ func workflowTargetPlanFromDeployment(deployment *coreworkflow.Deployment, ref *
 		plan.SpecDigest = strings.TrimSpace(deployment.SpecDigest)
 		plan.TargetDigest = strings.TrimSpace(deployment.TargetDigest)
 		plan.ActionTableDigest = strings.TrimSpace(deployment.ActionTableDigest)
-		plan.ProviderPlanID = strings.TrimSpace(deployment.ProviderPlanID)
-		plan.ProviderPlanDigest = strings.TrimSpace(deployment.ProviderPlanDigest)
 	}
 	if ref != nil {
 		if plan.TargetDigest == "" {
 			plan.TargetDigest = strings.TrimSpace(ref.TargetDigest)
 		}
-		if plan.ProviderPlanDigest == "" {
-			plan.ProviderPlanDigest = strings.TrimSpace(ref.ProviderPlanDigest)
+		if plan.ActionTableDigest == "" {
+			plan.ActionTableDigest = strings.TrimSpace(ref.ActionTableDigest)
 		}
+		plan.PermissionsDigest = strings.TrimSpace(ref.PermissionsDigest)
 		plan.SemanticsVersion = strings.TrimSpace(ref.SemanticsVersion)
 	}
 	return plan
@@ -3290,7 +3218,7 @@ func applyWorkflowExecutionRefPlan(ref *coreworkflow.ExecutionReference, plan *w
 	}
 	if plan != nil {
 		ref.TargetDigest = strings.TrimSpace(plan.TargetDigest)
-		ref.ProviderPlanDigest = strings.TrimSpace(plan.ProviderPlanDigest)
+		ref.ActionTableDigest = strings.TrimSpace(plan.ActionTableDigest)
 		ref.SemanticsVersion = strings.TrimSpace(plan.SemanticsVersion)
 	}
 	if strings.TrimSpace(ref.TargetDigest) == "" {
@@ -3299,31 +3227,17 @@ func applyWorkflowExecutionRefPlan(ref *coreworkflow.ExecutionReference, plan *w
 		}
 	}
 	ref.PermissionsDigest = workflowManagerSHA256(executionRefPermissionsScope(permissions))
+	if strings.TrimSpace(ref.ActionTableDigest) == "" {
+		if digest, err := coreworkflow.TargetActionTableDigest(ref.Target); err == nil {
+			ref.ActionTableDigest = digest
+		}
+	}
 	if strings.TrimSpace(ref.SemanticsVersion) == "" && len(ref.Target.Steps) > 0 {
 		ref.SemanticsVersion = workflowStepsSemanticsVersion
 	}
 	if ref.Generation == 0 {
 		ref.Generation = 1
 	}
-	ref.Seal = workflowExecutionRefSeal(ref)
-}
-
-func workflowExecutionRefSeal(ref *coreworkflow.ExecutionReference) string {
-	if ref == nil {
-		return ""
-	}
-	return workflowManagerSHA256(strings.Join([]string{
-		strings.TrimSpace(ref.ID),
-		strings.TrimSpace(ref.ProviderName),
-		strings.TrimSpace(ref.SubjectID),
-		strings.TrimSpace(ref.CredentialSubjectID),
-		strings.TrimSpace(ref.CallerPluginName),
-		strings.TrimSpace(ref.TargetDigest),
-		strings.TrimSpace(ref.ProviderPlanDigest),
-		strings.TrimSpace(ref.PermissionsDigest),
-		strings.TrimSpace(ref.SemanticsVersion),
-		fmt.Sprintf("%d", ref.Generation),
-	}, "\x00"))
 }
 
 func (m *Manager) executionRefPermissionsWithOverride(p *principal.Principal, target coreworkflow.Target, callerPluginName string, override []core.AccessPermission) []core.AccessPermission {
@@ -3602,6 +3516,31 @@ func sortedWorkflowPermissionNames(values map[string]struct{}) []string {
 
 func (m *Manager) revokeExecutionRef(ctx context.Context, ref *coreworkflow.ExecutionReference) {
 	_, _ = m.revokeExecutionRefWithError(ctx, ref)
+}
+
+func (m *Manager) revokeOtherDeploymentExecutionRefs(ctx context.Context, deploymentID, keepExecutionRefID string, p *principal.Principal) {
+	if m == nil {
+		return
+	}
+	refs, err := m.listOwnedExecutionRefs(ctx, p, true)
+	if err != nil {
+		slog.WarnContext(ctx, "workflow deployment execution ref cleanup failed", "deployment_id", strings.TrimSpace(deploymentID), "error", err)
+		return
+	}
+	prefix := deploymentExecutionRefPrefix(deploymentID)
+	keepExecutionRefID = strings.TrimSpace(keepExecutionRefID)
+	for _, ref := range refs {
+		if ref == nil {
+			continue
+		}
+		refID := strings.TrimSpace(ref.ID)
+		if refID == keepExecutionRefID || !strings.HasPrefix(refID, prefix) {
+			continue
+		}
+		if _, err := m.revokeExecutionRefWithError(ctx, ref); err != nil {
+			slog.WarnContext(ctx, "workflow deployment execution ref cleanup failed", "deployment_id", strings.TrimSpace(deploymentID), "execution_ref", refID, "error", err)
+		}
+	}
 }
 
 func (m *Manager) revokeExecutionRefWithError(ctx context.Context, ref *coreworkflow.ExecutionReference) (*coreworkflow.ExecutionReference, error) {
@@ -4126,7 +4065,24 @@ func runMatchesExecutionRef(providerName string, run *coreworkflow.Run, ref *cor
 	if providerName = strings.TrimSpace(providerName); providerName != "" && strings.TrimSpace(ref.ProviderName) != providerName {
 		return false
 	}
-	return targetMatchesExecutionRef(run.Target, ref)
+	if executionRef := strings.TrimSpace(run.ExecutionRef); executionRef != "" && executionRef != strings.TrimSpace(ref.ID) {
+		return false
+	}
+	if workflowTargetIsSet(run.Target) {
+		return targetMatchesExecutionRef(run.Target, ref)
+	}
+	if targetDigest := strings.TrimSpace(run.TargetDigest); targetDigest != "" {
+		refTargetDigest := strings.TrimSpace(ref.TargetDigest)
+		if refTargetDigest == "" {
+			digest, err := coreworkflow.TargetFingerprint(ref.Target)
+			if err != nil {
+				return false
+			}
+			refTargetDigest = digest
+		}
+		return targetDigest == refTargetDigest
+	}
+	return false
 }
 
 func targetMatchesExecutionRef(target coreworkflow.Target, ref *coreworkflow.ExecutionReference) bool {
@@ -4301,32 +4257,48 @@ func newDeploymentID(idempotencyScope string) string {
 	if idempotencyScope == "" {
 		return uuid.NewString()
 	}
-	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("gestalt.workflow.deployment:"+idempotencyScope)).String()
+	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("gestalt.workflow.definition:"+idempotencyScope)).String()
 }
 
-func newDeploymentExecutionRefID(deploymentID, idempotencyScope string) string {
-	idempotencyScope = strings.TrimSpace(idempotencyScope)
-	if idempotencyScope == "" {
-		return deploymentExecutionRefPrefix(deploymentID) + uuid.NewString()
+func newDeploymentExecutionRefID(deploymentID string, generation int64) string {
+	if generation <= 0 {
+		generation = 1
 	}
-	return deploymentExecutionRefPrefix(deploymentID) + uuid.NewSHA1(uuid.NameSpaceURL, []byte("gestalt.workflow.deployment.ref:"+strings.TrimSpace(deploymentID)+":"+idempotencyScope)).String()
+	return deploymentExecutionRefPrefix(deploymentID) + strconv.FormatInt(generation, 10)
 }
 
 func deploymentExecutionRefPrefix(deploymentID string) string {
-	return workflowDeploymentExecutionRefBasePrefix + strings.TrimSpace(deploymentID) + ":"
+	return workflowDefinitionExecutionRefBasePrefix + strings.TrimSpace(deploymentID) + ":"
 }
 
 func deploymentIDFromExecutionRefID(executionRefID string) string {
 	trimmed := strings.TrimSpace(executionRefID)
-	if !strings.HasPrefix(trimmed, workflowDeploymentExecutionRefBasePrefix) {
+	if !strings.HasPrefix(trimmed, workflowDefinitionExecutionRefBasePrefix) {
 		return ""
 	}
-	rest := strings.TrimPrefix(trimmed, workflowDeploymentExecutionRefBasePrefix)
+	rest := strings.TrimPrefix(trimmed, workflowDefinitionExecutionRefBasePrefix)
 	lastColon := strings.LastIndex(rest, ":")
 	if lastColon <= 0 {
 		return ""
 	}
 	return rest[:lastColon]
+}
+
+func deploymentGenerationFromExecutionRefID(executionRefID string) int64 {
+	trimmed := strings.TrimSpace(executionRefID)
+	if !strings.HasPrefix(trimmed, workflowDefinitionExecutionRefBasePrefix) {
+		return 0
+	}
+	rest := strings.TrimPrefix(trimmed, workflowDefinitionExecutionRefBasePrefix)
+	lastColon := strings.LastIndex(rest, ":")
+	if lastColon <= 0 || lastColon == len(rest)-1 {
+		return 0
+	}
+	generation, err := strconv.ParseInt(rest[lastColon+1:], 10, 64)
+	if err != nil || generation < 0 {
+		return 0
+	}
+	return generation
 }
 
 func runExecutionRefID(value string) string {
@@ -4346,14 +4318,13 @@ func newRunExecutionRefID(idempotencyScope, workflowKey string) string {
 	return runExecutionRefID(uuid.NewSHA1(uuid.NameSpaceURL, []byte(scope)).String())
 }
 
-func newWorkflowPlanBindingID(executionRefID, providerPlanDigest, idempotencyKey string) string {
+func newWorkflowDefinitionBindingID(executionRefID, requestID string) string {
 	scope := strings.Join([]string{
-		"gestalt.workflow.plan_binding.v1",
+		"gestalt.workflow.definition_binding.v1",
 		strings.TrimSpace(executionRefID),
-		strings.TrimSpace(providerPlanDigest),
-		strings.TrimSpace(idempotencyKey),
+		strings.TrimSpace(requestID),
 	}, "\x00")
-	return "wpb_" + uuid.NewSHA1(uuid.NameSpaceURL, []byte(scope)).String()
+	return "wdb_" + uuid.NewSHA1(uuid.NameSpaceURL, []byte(scope)).String()
 }
 
 func signalOrStartExecutionRefID(providerName, workflowKey string, target coreworkflow.Target, p *principal.Principal, callerPluginName string, permissions []core.AccessPermission) (string, error) {

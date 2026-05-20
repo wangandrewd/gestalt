@@ -133,11 +133,11 @@ type StepWhen struct {
 }
 
 type Value struct {
-	Literal         any
-	LiteralSet      bool
-	Object          map[string]Value
-	Array           []Value
-	Template        *Text
+	Literal       any
+	LiteralSet    bool
+	Object        map[string]Value
+	Array         []Value
+	Template      *Text
 	RunInput      string
 	SignalPayload string
 	StepOutput    *StepOutputSource
@@ -220,26 +220,26 @@ type OutputValueSource struct {
 }
 
 type ExecutionReference struct {
-	ID                  string
-	ProviderName        string
-	Target              Target
-	CallerPluginName    string
-	SourceDefinitionID  string
-	SubjectID           string
-	SubjectKind         string
-	DisplayName         string
-	AuthSource          string
-	CredentialSubjectID string
-	RunAs               *core.RunAsSubject
-	Permissions         []core.AccessPermission
-	CreatedAt           *time.Time
-	RevokedAt           *time.Time
-	TargetDigest        string
-	ProviderPlanDigest  string
-	PermissionsDigest   string
-	SemanticsVersion    string
-	Generation          int64
-	Seal                string
+	ID                         string
+	ProviderName               string
+	Target                     Target
+	CallerPluginName           string
+	SourceDefinitionID         string
+	SourceDefinitionGeneration int64
+	SubjectID                  string
+	SubjectKind                string
+	DisplayName                string
+	AuthSource                 string
+	CredentialSubjectID        string
+	RunAs                      *core.RunAsSubject
+	Permissions                []core.AccessPermission
+	CreatedAt                  *time.Time
+	RevokedAt                  *time.Time
+	TargetDigest               string
+	ActionTableDigest          string
+	PermissionsDigest          string
+	SemanticsVersion           string
+	Generation                 int64
 }
 
 type ExecutionReferenceStore interface {
@@ -279,8 +279,8 @@ type EventTriggerInvocation struct {
 }
 
 type RunTrigger struct {
-	DeploymentID         string
-	DeploymentGeneration int64
+	DefinitionID         string
+	DefinitionGeneration int64
 	ActivationID         string
 	Manual               bool
 	Schedule             *ScheduleTrigger
@@ -289,8 +289,8 @@ type RunTrigger struct {
 
 type Run struct {
 	ID                     string
-	DeploymentID           string
-	DeploymentGeneration   int64
+	DefinitionID           string
+	DefinitionGeneration   int64
 	Status                 RunStatus
 	WorkflowKey            string
 	Target                 Target
@@ -377,8 +377,8 @@ type EventTrigger struct {
 }
 
 type StartRunRequest struct {
-	DeploymentID         string
-	DeploymentGeneration int64
+	DefinitionID         string
+	DefinitionGeneration int64
 	ActivationID         string
 	Target               Target
 	Input                map[string]any
@@ -386,7 +386,7 @@ type StartRunRequest struct {
 	WorkflowKey          string
 	CreatedBy            Actor
 	ExecutionRef         string
-	PlanBinding          *PlanBinding
+	DefinitionBinding    *DefinitionBinding
 }
 
 type GetRunRequest struct {
@@ -394,7 +394,7 @@ type GetRunRequest struct {
 }
 
 type ListRunsRequest struct {
-	DeploymentID string
+	DefinitionID string
 	PageSize     int
 	PageToken    string
 	TargetPlugin string
@@ -428,8 +428,8 @@ type SignalRunRequest struct {
 }
 
 type SignalOrStartRunRequest struct {
-	DeploymentID         string
-	DeploymentGeneration int64
+	DefinitionID         string
+	DefinitionGeneration int64
 	ActivationID         string
 	WorkflowKey          string
 	Target               Target
@@ -438,7 +438,7 @@ type SignalOrStartRunRequest struct {
 	CreatedBy            Actor
 	ExecutionRef         string
 	Signal               Signal
-	PlanBinding          *PlanBinding
+	DefinitionBinding    *DefinitionBinding
 }
 
 type SignalRunResponse struct {
@@ -449,14 +449,14 @@ type SignalRunResponse struct {
 }
 
 type UpsertScheduleRequest struct {
-	ScheduleID   string
-	Cron         string
-	Timezone     string
-	Target       Target
-	Paused       bool
-	RequestedBy  Actor
-	ExecutionRef string
-	PlanBinding  *PlanBinding
+	ScheduleID        string
+	Cron              string
+	Timezone          string
+	Target            Target
+	Paused            bool
+	RequestedBy       Actor
+	ExecutionRef      string
+	DefinitionBinding *DefinitionBinding
 }
 
 type ListSchedulesRequest struct{}
@@ -478,13 +478,13 @@ type ResumeScheduleRequest struct {
 }
 
 type UpsertEventTriggerRequest struct {
-	TriggerID    string
-	Match        EventMatch
-	Target       Target
-	Paused       bool
-	RequestedBy  Actor
-	ExecutionRef string
-	PlanBinding  *PlanBinding
+	TriggerID         string
+	Match             EventMatch
+	Target            Target
+	Paused            bool
+	RequestedBy       Actor
+	ExecutionRef      string
+	DefinitionBinding *DefinitionBinding
 }
 
 type ListEventTriggersRequest struct{}
@@ -563,48 +563,21 @@ func DeploymentSpecDigest(spec DeploymentSpec) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-type PlanWorkflowRequest struct {
-	Spec                          DeploymentSpec
-	SpecDigest                    string
-	TargetDigest                  string
-	ActionTableDigest             string
-	TargetCanonicalizationVersion string
-	WorkflowSemanticsVersion      string
+type DefinitionBinding struct {
+	ID                       string
+	ExecutionRef             string
+	ExecutionRefGeneration   int64
+	DefinitionID             string
+	DefinitionGeneration     int64
+	SpecDigest               string
+	TargetDigest             string
+	ActionTableDigest        string
+	PermissionsDigest        string
+	WorkflowSemanticsVersion string
+	RequestID                string
 }
 
-type CompileTargetResponse struct {
-	AcceptedSpecDigest        string
-	ProviderPlanID            string
-	ProviderPlanDigest        string
-	ProviderPlanFormatVersion string
-	Unsupported               []UnsupportedFeature
-	SupportedFeatureFlags     []string
-}
-
-type UnsupportedFeature struct {
-	Feature string
-	Reason  string
-}
-
-type PlanBinding struct {
-	ID                     string
-	ExecutionRef           string
-	ExecutionRefGeneration int64
-	ExecutionRefSeal       string
-	DeploymentID           string
-	DeploymentGeneration   int64
-	SpecDigest             string
-	TargetDigest           string
-	ActionTableDigest      string
-	ProviderPlanID         string
-	ProviderPlanDigest     string
-	SemanticsVersion       string
-	RequestID              string
-	IdempotencyKey         string
-	PrepareOnly            bool
-}
-
-type DeploymentBinding = PlanBinding
+type DeploymentBinding = DefinitionBinding
 
 type DeploymentStatus string
 
@@ -632,15 +605,13 @@ type Deployment struct {
 }
 
 type ApplyDeploymentRequest struct {
-	Spec         DeploymentSpec
-	Plan         *CompileTargetResponse
-	Binding      *DeploymentBinding
-	RequestID    string
-	ValidateOnly bool
+	Spec      DeploymentSpec
+	Binding   *DeploymentBinding
+	RequestID string
 }
 
 type GetDeploymentRequest struct {
-	DeploymentID string
+	DefinitionID string
 }
 
 type ListDeploymentsRequest struct {
@@ -655,26 +626,26 @@ type ListDeploymentsResponse struct {
 }
 
 type DeleteDeploymentRequest struct {
-	DeploymentID string
+	DefinitionID string
 	Generation   int64
 	RequestID    string
 }
 
 type SetDeploymentPausedRequest struct {
-	DeploymentID string
+	DefinitionID string
 	Paused       bool
 	RequestID    string
 }
 
 type SetActivationPausedRequest struct {
-	DeploymentID string
+	DefinitionID string
 	ActivationID string
 	Paused       bool
 	RequestID    string
 }
 
 type EventDeliveryResult struct {
-	DeploymentID string
+	DefinitionID string
 	ActivationID string
 	Run          *Run
 	Signal       Signal
@@ -741,12 +712,11 @@ type RunOutput struct {
 }
 
 type DeploymentProvider interface {
-	PlanWorkflow(ctx context.Context, req PlanWorkflowRequest) (*CompileTargetResponse, error)
-	ApplyWorkflowDeployment(ctx context.Context, req ApplyDeploymentRequest) (*Deployment, error)
-	GetWorkflowDeployment(ctx context.Context, req GetDeploymentRequest) (*Deployment, error)
-	ListWorkflowDeployments(ctx context.Context, req ListDeploymentsRequest) (*ListDeploymentsResponse, error)
-	DeleteWorkflowDeployment(ctx context.Context, req DeleteDeploymentRequest) error
-	SetWorkflowDeploymentPaused(ctx context.Context, req SetDeploymentPausedRequest) (*Deployment, error)
+	ApplyWorkflowDefinition(ctx context.Context, req ApplyDeploymentRequest) (*Deployment, error)
+	GetWorkflowDefinition(ctx context.Context, req GetDeploymentRequest) (*Deployment, error)
+	ListWorkflowDefinitions(ctx context.Context, req ListDeploymentsRequest) (*ListDeploymentsResponse, error)
+	DeleteWorkflowDefinition(ctx context.Context, req DeleteDeploymentRequest) error
+	SetWorkflowDefinitionPaused(ctx context.Context, req SetDeploymentPausedRequest) (*Deployment, error)
 	SetWorkflowActivationPaused(ctx context.Context, req SetActivationPausedRequest) (*Deployment, error)
 	DeliverWorkflowEvent(ctx context.Context, req PublishEventRequest) (*DeliverEventResponse, error)
 	GetWorkflowRunEvents(ctx context.Context, req GetRunEventsRequest) (*ListRunEventsResponse, error)
@@ -773,15 +743,13 @@ type InvokeOperationResponse struct {
 type HostActionSelector struct {
 	ExecutionRef           string
 	ExecutionRefGeneration int64
-	ExecutionRefSeal       string
 	RunID                  string
+	DefinitionID           string
+	DefinitionGeneration   int64
 	StepID                 string
 	ActionID               string
 	AttemptNumber          int
 	IdempotencyKey         string
-	TargetDigest           string
-	ActionTableDigest      string
-	ProviderPlanDigest     string
 }
 
 type PluginActionPayload struct {

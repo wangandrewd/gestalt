@@ -57,14 +57,6 @@ func (l *lazyWorkflowManager) DeleteDefinition(ctx context.Context, p *principal
 	return target.DeleteDefinition(ctx, p, definitionID)
 }
 
-func (l *lazyWorkflowManager) PlanDeployment(ctx context.Context, p *principal.Principal, req workflowmanager.DeploymentPlan) (*coreworkflow.CompileTargetResponse, error) {
-	target, err := l.current()
-	if err != nil {
-		return nil, err
-	}
-	return target.PlanDeployment(ctx, p, req)
-}
-
 func (l *lazyWorkflowManager) ApplyDeployment(ctx context.Context, p *principal.Principal, req workflowmanager.DeploymentApply) (*workflowmanager.ManagedDeployment, error) {
 	target, err := l.current()
 	if err != nil {

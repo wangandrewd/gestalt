@@ -15,5 +15,13 @@
     <li>Decided to remove deployment identity from the phase-2 host-action selector instead of validating it there. Deployment/definition binding is introduced in the later definition PR; keeping unused selector fields in the action-only PR created an authority contract that the host could not honestly enforce.</li>
     <li>Trimmed author-facing <code>WorkflowValue</code> to seven roots: <code>literal</code>, <code>object</code>, <code>array</code>, <code>template</code>, <code>runInput</code>, <code>signalPayload</code>, and <code>stepOutput</code>. Removed <code>signalMetadata</code> and <code>workflowContext</code> from proto (reserved tags 7/8). Activation and event data are normalized into <code>runInput</code> or canonical <code>signalPayload</code> before evaluation (#2071).</li>
   </ul>
+
+  <h2>2026-05-20 Phase 3 Rebase</h2>
+  <ul>
+    <li>Restacked the definition PR on top of the simplified phase-2 action selector. The selector now carries definition id and generation only in the definition PR, where the host can validate them against stored execution-reference authority.</li>
+    <li>Added <code>source_definition_generation</code> to execution references. Config-managed schedules and event triggers use provider-owned definition ids that are not parseable as <code>workflow_definition:&lt;id&gt;:&lt;generation&gt;</code>, so the generation has to be stored explicitly with <code>source_definition_id</code>.</li>
+    <li>Configured schedule/event definition bindings now include <code>definition_generation</code>. Host callbacks validate provider-supplied definition generation against this stored source generation.</li>
+    <li>Buf remote plugin generation hit a BSR rate limit while regenerating Rust stubs. Go, Python, and TypeScript were regenerated through Buf; the Rust message field was patched to match the proto after restoring files deleted by the failed clean-generation attempt.</li>
+  </ul>
 </body>
 </html>
